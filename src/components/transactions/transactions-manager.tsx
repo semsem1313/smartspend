@@ -7,12 +7,15 @@ import {
   useTransition,
 } from "react";
 import {
+  Building2,
   Pencil,
   Plus,
   Repeat,
+  RotateCcw,
   Search,
   Settings2,
   Trash2,
+  Wallet as WalletIcon,
   WalletCards,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -39,7 +42,13 @@ import {
   transactionInputSchema,
   type TransactionInput,
 } from "@/lib/finance/schemas";
-import type { Category, Transaction } from "@/lib/finance/types";
+import type {
+  Category,
+  Transaction,
+  Wallet,
+  WalletEntry,
+} from "@/lib/finance/types";
+import { computeWalletMetrics } from "@/lib/finance/wallet-engine";
 import { formatDateLabel, formatINR, todayISODate } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
@@ -77,11 +86,15 @@ const selectClassName =
 interface TransactionsManagerProps {
   initialTransactions: Transaction[];
   categories: Category[];
+  wallets: Wallet[];
+  walletEntries: WalletEntry[];
 }
 
 export function TransactionsManager({
   initialTransactions,
   categories,
+  wallets,
+  walletEntries,
 }: TransactionsManagerProps) {
   const [transactions, applyOptimistic] = useOptimistic(
     initialTransactions as ListItem[],
@@ -97,7 +110,8 @@ export function TransactionsManager({
   const [deleteTarget, setDeleteTarget] = useState<ListItem | null>(null);
 
   const [search, setSearch] = useState("");
-  const [typeFilter, setTypeFilter] = useState<"all" | "income" | "expense">("all");
+  const [typeFilter, setTypeFilter] = useState<"all" | "income" | "expense" | "refund">("all");
+  const [sourceFilter, setSourceFilter] = useState<string>("all");
   const [categoryFilter, setCategoryFilter] = useState("all");
   const [monthFilter, setMonthFilter] = useState("");
 
@@ -106,31 +120,71 @@ export function TransactionsManager({
     [categories]
   );
 
+  const walletById = useMemo(
+    () => new Map(wallets.map((w) => [w.id, w])),
+    [wallets]
+  );
+
+  const walletBalances = useMemo(() => {
+    const today = todayISODate();
+    const map: Record<string, number> = {};
+    for (const w of wallets) {
+      map[w.id] = computeWalletMetrics(w, walletEntries, transactions, today)
+        .periodAvailableBalance;
+    }
+    return map;
+  }, [wallets, walletEntries, transactions]);
+
   const filtered = useMemo(() => {
     const query = search.trim().toLowerCase();
     return transactions.filter((t) => {
       if (typeFilter !== "all" && t.type !== typeFilter) return false;
+      if (sourceFilter === "bank" && t.spending_source !== "bank") return false;
+      if (sourceFilter === "wallet_all" && t.spending_source !== "wallet")
+        return false;
+      if (
+        sourceFilter.startsWith("wallet:") &&
+        t.wallet_id !== sourceFilter.slice(7)
+      ) {
+        return false;
+      }
       if (categoryFilter !== "all" && t.category_id !== categoryFilter) return false;
       if (monthFilter && !t.date.startsWith(monthFilter)) return false;
       if (query) {
         const categoryName = t.category_id
           ? (categoryById.get(t.category_id)?.name ?? "")
           : "";
-        const haystack = `${t.note ?? ""} ${categoryName} ${t.payment_method}`.toLowerCase();
+        const walletName = t.wallet_id
+          ? (walletById.get(t.wallet_id)?.name ?? "")
+          : "Primary Bank";
+        const haystack =
+          `${t.note ?? ""} ${categoryName} ${t.payment_method} ${walletName}`.toLowerCase();
         if (!haystack.includes(query)) return false;
       }
       return true;
     });
-  }, [transactions, typeFilter, categoryFilter, monthFilter, search, categoryById]);
+  }, [
+    transactions,
+    typeFilter,
+    sourceFilter,
+    categoryFilter,
+    monthFilter,
+    search,
+    categoryById,
+    walletById,
+  ]);
 
   const totals = useMemo(() => {
     let income = 0;
-    let expense = 0;
+    let grossExpense = 0;
+    let refunds = 0;
     for (const t of filtered) {
       if (t.type === "income") income += t.amount;
-      else expense += t.amount;
+      else if (t.type === "refund") refunds += t.amount;
+      else grossExpense += t.amount;
     }
-    return { income, expense, net: income - expense };
+    const netExpense = grossExpense - refunds;
+    return { income, expense: netExpense, net: income - netExpense };
   }, [filtered]);
 
   const groups = useMemo(() => {
@@ -144,7 +198,11 @@ export function TransactionsManager({
   }, [filtered]);
 
   const hasFilters =
-    search !== "" || typeFilter !== "all" || categoryFilter !== "all" || monthFilter !== "";
+    search !== "" ||
+    typeFilter !== "all" ||
+    sourceFilter !== "all" ||
+    categoryFilter !== "all" ||
+    monthFilter !== "";
 
   function openCreate() {
     setEditing(null);
@@ -176,6 +234,8 @@ export function TransactionsManager({
             date: values.date,
             note: values.note,
             payment_method: values.paymentMethod,
+            spending_source: values.spendingSource,
+            wallet_id: values.walletId,
             is_recurring: values.isRecurring,
             recurrence: values.recurrence,
             pending: true,
@@ -197,6 +257,8 @@ export function TransactionsManager({
           date: values.date,
           note: values.note,
           payment_method: values.paymentMethod,
+          spending_source: values.spendingSource,
+          wallet_id: values.walletId,
           is_recurring: values.isRecurring,
           recurrence: values.recurrence,
           created_at: new Date().toISOString(),
@@ -205,9 +267,13 @@ export function TransactionsManager({
       });
       const result = await createTransaction(input);
       if (result.ok) {
-        toast.success(
-          `${values.type === "income" ? "Income" : "Expense"} of ${formatINR(values.amount)} added`
-        );
+        const label =
+          values.type === "income"
+            ? "Income"
+            : values.type === "refund"
+              ? "Refund"
+              : "Expense";
+        toast.success(`${label} of ${formatINR(values.amount)} added`);
       } else {
         toast.error(result.error);
       }
@@ -249,20 +315,24 @@ export function TransactionsManager({
 
       <div className="grid gap-3 sm:grid-cols-3">
         <SummaryTile label="Income" value={formatINR(totals.income)} tone="emerald" />
-        <SummaryTile label="Expenses" value={formatINR(totals.expense)} tone="rose" />
         <SummaryTile
-          label="Net"
+          label="Net Expenses (after refunds)"
+          value={formatINR(totals.expense)}
+          tone="rose"
+        />
+        <SummaryTile
+          label="Net Cashflow"
           value={`${totals.net < 0 ? "-" : ""}${formatINR(Math.abs(totals.net))}`}
           tone={totals.net < 0 ? "rose" : "slate"}
         />
       </div>
 
       <Card className="border-slate-200/80 bg-white">
-        <CardContent className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+        <CardContent className="grid gap-2 sm:grid-cols-2 lg:grid-cols-5">
           <div className="relative sm:col-span-2 lg:col-span-1">
             <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
             <Input
-              placeholder="Search notes or categories"
+              placeholder="Search notes, wallets..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               className="h-10 pl-9"
@@ -278,6 +348,22 @@ export function TransactionsManager({
             <option value="all">All types</option>
             <option value="expense">Expenses</option>
             <option value="income">Income</option>
+            <option value="refund">Refunds</option>
+          </select>
+          <select
+            value={sourceFilter}
+            onChange={(e) => setSourceFilter(e.target.value)}
+            className={selectClassName}
+            aria-label="Filter by spending source"
+          >
+            <option value="all">All sources</option>
+            <option value="bank">Primary Bank</option>
+            <option value="wallet_all">All Wallets</option>
+            {wallets.map((w) => (
+              <option key={w.id} value={`wallet:${w.id}`}>
+                Wallet: {w.name}
+              </option>
+            ))}
           </select>
           <select
             value={categoryFilter}
@@ -306,6 +392,7 @@ export function TransactionsManager({
                 onClick={() => {
                   setSearch("");
                   setTypeFilter("all");
+                  setSourceFilter("all");
                   setCategoryFilter("all");
                   setMonthFilter("");
                 }}
@@ -327,8 +414,8 @@ export function TransactionsManager({
             <div>
               <p className="font-semibold text-slate-900">No transactions yet</p>
               <p className="mt-1 max-w-sm text-sm text-slate-500">
-                Log your first chai, mess bill, or pocket-money credit to start
-                seeing where your money goes.
+                Log your bank income, wallet microtransactions, or recurring
+                subscriptions to see source-separated analytics.
               </p>
             </div>
             <Button
@@ -359,6 +446,10 @@ export function TransactionsManager({
                     const category = t.category_id
                       ? categoryById.get(t.category_id)
                       : undefined;
+                    const wallet =
+                      t.spending_source === "wallet" && t.wallet_id
+                        ? walletById.get(t.wallet_id)
+                        : undefined;
                     return (
                       <li
                         key={t.id}
@@ -372,13 +463,33 @@ export function TransactionsManager({
                           color={category?.color}
                         />
                         <div className="min-w-0 flex-1">
-                          <p className="truncate font-medium text-slate-900">
-                            {t.note || category?.name || "Uncategorised"}
-                          </p>
-                          <p className="flex flex-wrap items-center gap-x-1.5 text-xs text-slate-500">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <p className="truncate font-medium text-slate-900">
+                              {t.note || category?.name || "Uncategorised"}
+                            </p>
+                            {t.type === "refund" ? (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-sky-50 px-2 py-0.5 text-[11px] font-medium text-sky-700">
+                                <RotateCcw className="h-2.5 w-2.5" />
+                                Refund
+                              </span>
+                            ) : null}
+                          </div>
+                          <p className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-slate-500">
                             <span>{category?.name ?? "Uncategorised"}</span>
                             <span aria-hidden>•</span>
                             <span>{t.payment_method}</span>
+                            <span aria-hidden>•</span>
+                            {t.spending_source === "wallet" ? (
+                              <span className="inline-flex items-center gap-1 rounded-md bg-emerald-50 px-1.5 py-0.5 font-medium text-emerald-700">
+                                <WalletIcon className="h-3 w-3" />
+                                {wallet?.name ?? "Wallet"}
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-1.5 py-0.5 font-medium text-slate-600">
+                                <Building2 className="h-3 w-3" />
+                                Bank
+                              </span>
+                            )}
                             {t.is_recurring ? (
                               <>
                                 <span aria-hidden>•</span>
@@ -399,10 +510,14 @@ export function TransactionsManager({
                         <p
                           className={cn(
                             "shrink-0 text-right font-semibold tabular-nums",
-                            t.type === "income" ? "text-emerald-600" : "text-rose-600"
+                            t.type === "income"
+                              ? "text-emerald-600"
+                              : t.type === "refund"
+                                ? "text-sky-600"
+                                : "text-rose-600"
                           )}
                         >
-                          {t.type === "income" ? "+" : "-"}
+                          {t.type === "expense" ? "-" : "+"}
                           {formatINR(t.amount)}
                         </p>
                         <div className="flex shrink-0 items-center">
@@ -451,6 +566,9 @@ export function TransactionsManager({
         open={formOpen}
         onOpenChange={setFormOpen}
         categories={categories}
+        wallets={wallets}
+        walletBalances={walletBalances}
+        historicalTransactions={transactions}
         initial={editing}
         defaultDate={defaultDate}
         onSubmit={handleSubmit}
@@ -473,7 +591,7 @@ export function TransactionsManager({
             <DialogTitle className="text-lg font-semibold">Delete transaction?</DialogTitle>
             <DialogDescription>
               {deleteTarget
-                ? `${deleteTarget.note || "This transaction"} · ${formatINR(deleteTarget.amount)} will be permanently removed.`
+                ? `${deleteTarget.note || "This transaction"} · ${formatINR(deleteTarget.amount)} will be permanently removed and any linked balance will recalculate.`
                 : null}
             </DialogDescription>
           </DialogHeader>

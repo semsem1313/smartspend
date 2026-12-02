@@ -1,5 +1,6 @@
 import { Suspense } from "react";
 import Link from "next/link";
+import { connection } from "next/server";
 import {
   ArrowRight,
   BarChart3,
@@ -46,6 +47,7 @@ const FEATURES = [
 ];
 
 async function checkIsLoggedIn(): Promise<boolean> {
+  await connection();
   if (!isSupabaseConfigured()) {
     return false;
   }

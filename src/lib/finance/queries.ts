@@ -4,40 +4,93 @@ import { createClient } from "@/lib/supabase/server";
 import {
   CATEGORY_COLUMNS,
   TRANSACTION_COLUMNS,
+  WALLET_COLUMNS,
+  WALLET_ENTRY_COLUMNS,
   normalizeTransaction,
+  normalizeWallet,
+  normalizeWalletEntry,
   type Category,
   type Transaction,
+  type Wallet,
+  type WalletEntry,
 } from "./types";
 
 export type FinanceData =
-  | { status: "ok"; categories: Category[]; transactions: Transaction[] }
+  | {
+      status: "ok";
+      categories: Category[];
+      transactions: Transaction[];
+      wallets: Wallet[];
+      walletEntries: WalletEntry[];
+    }
   | { status: "schema-missing" }
+  | { status: "wallets-migration-missing" }
   | { status: "error"; message: string };
+
+function isMissingTableOrColumn(code: string | undefined): boolean {
+  return (
+    code === "42P01" ||
+    code === "PGRST205" ||
+    code === "42703" ||
+    code === "PGRST204"
+  );
+}
 
 export async function getFinanceData(): Promise<FinanceData> {
   await connection();
   const supabase = await createClient();
 
-  const [categoriesResult, transactionsResult] = await Promise.all([
-    supabase
-      .from("categories")
-      .select(CATEGORY_COLUMNS)
-      .order("type", { ascending: true })
-      .order("name", { ascending: true }),
-    supabase
-      .from("transactions")
-      .select(TRANSACTION_COLUMNS)
-      .order("date", { ascending: false })
-      .order("created_at", { ascending: false })
-      .limit(500),
-  ]);
+  const [categoriesResult, transactionsResult, walletsResult, entriesResult] =
+    await Promise.all([
+      supabase
+        .from("categories")
+        .select(CATEGORY_COLUMNS)
+        .order("type", { ascending: true })
+        .order("name", { ascending: true }),
+      supabase
+        .from("transactions")
+        .select(TRANSACTION_COLUMNS)
+        .order("date", { ascending: false })
+        .order("created_at", { ascending: false })
+        .limit(500),
+      supabase
+        .from("wallets")
+        .select(WALLET_COLUMNS)
+        .order("archived_at", { ascending: true, nullsFirst: true })
+        .order("created_at", { ascending: false }),
+      supabase
+        .from("wallet_entries")
+        .select(WALLET_ENTRY_COLUMNS)
+        .order("date", { ascending: false })
+        .order("created_at", { ascending: false })
+        .limit(500),
+    ]);
 
-  const error = categoriesResult.error ?? transactionsResult.error;
-  if (error) {
-    if (error.code === "42P01" || error.code === "PGRST205") {
+  if (categoriesResult.error) {
+    if (isMissingTableOrColumn(categoriesResult.error.code)) {
       return { status: "schema-missing" };
     }
-    return { status: "error", message: error.message };
+    return { status: "error", message: categoriesResult.error.message };
+  }
+
+  if (transactionsResult.error) {
+    if (isMissingTableOrColumn(transactionsResult.error.code)) {
+      // Distinguish base Phase 2 missing vs Phase 2B wallet columns missing
+      const msg = transactionsResult.error.message.toLowerCase();
+      if (msg.includes("spending_source") || msg.includes("wallet_id")) {
+        return { status: "wallets-migration-missing" };
+      }
+      return { status: "schema-missing" };
+    }
+    return { status: "error", message: transactionsResult.error.message };
+  }
+
+  const walletError = walletsResult.error ?? entriesResult.error;
+  if (walletError) {
+    if (isMissingTableOrColumn(walletError.code)) {
+      return { status: "wallets-migration-missing" };
+    }
+    return { status: "error", message: walletError.message };
   }
 
   return {
@@ -45,6 +98,12 @@ export async function getFinanceData(): Promise<FinanceData> {
     categories: (categoriesResult.data ?? []) as Category[],
     transactions: (transactionsResult.data ?? []).map((row) =>
       normalizeTransaction(row as Record<string, unknown>)
+    ),
+    wallets: (walletsResult.data ?? []).map((row) =>
+      normalizeWallet(row as Record<string, unknown>)
+    ),
+    walletEntries: (entriesResult.data ?? []).map((row) =>
+      normalizeWalletEntry(row as Record<string, unknown>)
     ),
   };
 }

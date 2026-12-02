@@ -1,14 +1,7 @@
 import { Suspense } from "react";
 import type { Metadata } from "next";
-import { DatabaseZap } from "lucide-react";
+import { MigrationNotice } from "@/components/finance/migration-notice";
 import { TransactionsManager } from "@/components/transactions/transactions-manager";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
 import { getFinanceData } from "@/lib/finance/queries";
 
 export const metadata: Metadata = {
@@ -18,36 +11,12 @@ export const metadata: Metadata = {
 async function TransactionsData() {
   const result = await getFinanceData();
 
-  if (result.status === "schema-missing") {
+  if (result.status !== "ok") {
     return (
-      <Card className="border-amber-300 bg-amber-50/60">
-        <CardHeader>
-          <div className="flex items-center gap-2">
-            <DatabaseZap className="h-5 w-5 text-amber-600" />
-            <CardTitle className="text-base font-semibold text-slate-900">
-              Database not set up yet
-            </CardTitle>
-          </div>
-          <CardDescription className="text-slate-700">
-            Open your Supabase project → <strong>SQL Editor</strong> → New
-            query, paste the contents of{" "}
-            <code className="rounded bg-amber-100 px-1 py-0.5 text-xs">
-              supabase/migrations/20261202000000_phase2_core_schema.sql
-            </code>{" "}
-            and click <strong>Run</strong>. Then refresh this page.
-          </CardDescription>
-        </CardHeader>
-      </Card>
-    );
-  }
-
-  if (result.status === "error") {
-    return (
-      <Card className="border-red-200 bg-red-50">
-        <CardContent className="py-6 text-sm text-red-700">
-          Could not load your transactions: {result.message}
-        </CardContent>
-      </Card>
+      <MigrationNotice
+        status={result.status}
+        message={result.status === "error" ? result.message : undefined}
+      />
     );
   }
 
@@ -55,6 +24,8 @@ async function TransactionsData() {
     <TransactionsManager
       initialTransactions={result.transactions}
       categories={result.categories}
+      wallets={result.wallets}
+      walletEntries={result.walletEntries}
     />
   );
 }
@@ -84,7 +55,7 @@ export default function TransactionsPage() {
           Transactions
         </h1>
         <p className="text-sm text-slate-500">
-          Log and manage your daily UPI, cash, and card activity.
+          Log daily wallet spends, refunds, and primary bank recurring payments.
         </p>
       </div>
 

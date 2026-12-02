@@ -20,7 +20,7 @@ import {
   CATEGORY_COLORS,
   CATEGORY_ICON_NAMES,
 } from "@/lib/finance/category-icons";
-import type { Category, TransactionType } from "@/lib/finance/types";
+import type { Category } from "@/lib/finance/types";
 import { cn } from "@/lib/utils";
 
 interface CategoryManagerDialogProps {
@@ -34,7 +34,7 @@ export function CategoryManagerDialog({
   onOpenChange,
   categories,
 }: CategoryManagerDialogProps) {
-  const [tab, setTab] = useState<TransactionType>("expense");
+  const [tab, setTab] = useState<Category["type"]>("expense");
   const [name, setName] = useState("");
   const [icon, setIcon] = useState("tag");
   const [color, setColor] = useState(CATEGORY_COLORS[0]);

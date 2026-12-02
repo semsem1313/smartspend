@@ -10,6 +10,7 @@ import {
   LogOut,
   PiggyBank,
   Sparkles,
+  Wallet,
 } from "lucide-react";
 import { logoutAction } from "@/app/auth/actions";
 import {
@@ -23,6 +24,7 @@ import { cn } from "@/lib/utils";
 const ICON_MAP: Record<NavItem["icon"], typeof LayoutDashboard> = {
   dashboard: LayoutDashboard,
   transactions: ArrowLeftRight,
+  wallets: Wallet,
   budgets: PiggyBank,
   reports: BarChart3,
   insights: Sparkles,
@@ -129,7 +131,7 @@ export function AppNavigation({
         aria-label="Mobile navigation"
         className="fixed inset-x-0 bottom-0 z-30 border-t border-slate-200 bg-white/95 backdrop-blur md:hidden"
       >
-        <div className="grid grid-cols-5">
+        <div className="grid grid-cols-6">
           {APP_NAV_ITEMS.map((item) => {
             const Icon = ICON_MAP[item.icon];
             const isActive =
@@ -140,12 +142,12 @@ export function AppNavigation({
                 key={item.href}
                 href={item.href}
                 className={cn(
-                  "flex flex-col items-center justify-center gap-1 py-2.5 text-[11px] font-medium transition-colors",
+                  "flex flex-col items-center justify-center gap-1 py-2.5 text-[10px] font-medium transition-colors",
                   isActive ? "text-emerald-600" : "text-slate-500"
                 )}
               >
                 <Icon className="h-4 w-4" />
-                <span className="max-w-full truncate px-1">{item.label}</span>
+                <span className="max-w-full truncate px-0.5">{item.mobileLabel}</span>
               </Link>
             );
           })}

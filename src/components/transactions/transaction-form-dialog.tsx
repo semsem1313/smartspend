@@ -1,7 +1,8 @@
 "use client";
 
 import { useMemo, useState, type FormEvent } from "react";
-import { Repeat } from "lucide-react";
+import Link from "next/link";
+import { Building2, Repeat, Sparkles, Wallet as WalletIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -18,22 +19,32 @@ import {
   transactionInputSchema,
   type TransactionInput,
 } from "@/lib/finance/schemas";
+import { suggestTransactionSource } from "@/lib/finance/source-classifier";
 import {
   PAYMENT_METHODS,
+  TRANSACTION_TYPES,
   type Category,
   type PaymentMethod,
   type Recurrence,
+  type SpendingSource,
   type Transaction,
   type TransactionType,
+  type Wallet,
 } from "@/lib/finance/types";
+import { formatINR } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 interface TransactionFormDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   categories: Category[];
+  wallets: Wallet[];
+  walletBalances: Record<string, number>;
+  historicalTransactions: Transaction[];
   initial: Transaction | null;
   defaultDate: string;
+  defaultSource?: SpendingSource;
+  defaultWalletId?: string | null;
   onSubmit: (input: TransactionInput) => void;
 }
 
@@ -46,20 +57,39 @@ export function TransactionFormDialog({
   open,
   onOpenChange,
   categories,
+  wallets,
+  walletBalances,
+  historicalTransactions,
   initial,
   defaultDate,
+  defaultSource = "bank",
+  defaultWalletId = null,
   onSubmit,
 }: TransactionFormDialogProps) {
+  const activeWallets = useMemo(
+    () => wallets.filter((w) => !w.archived_at),
+    [wallets]
+  );
+
   const [type, setType] = useState<TransactionType>(initial?.type ?? "expense");
   const [amount, setAmount] = useState(initial ? String(initial.amount) : "");
-  const [categoryId, setCategoryId] = useState<string>(
-    initial?.category_id ??
-      categories.find((c) => c.type === (initial?.type ?? "expense"))?.id ??
-      ""
-  );
+  const [categoryId, setCategoryId] = useState<string>(() => {
+    if (initial?.category_id) return initial.category_id;
+    const catType = (initial?.type ?? "expense") === "income" ? "income" : "expense";
+    return categories.find((c) => c.type === catType)?.id ?? "";
+  });
   const [date, setDate] = useState(initial?.date ?? defaultDate);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>(
     initial?.payment_method ?? "UPI"
+  );
+  const [spendingSource, setSpendingSource] = useState<SpendingSource>(
+    initial?.spending_source ?? defaultSource
+  );
+  const [walletId, setWalletId] = useState<string>(
+    initial?.wallet_id ??
+      defaultWalletId ??
+      activeWallets[0]?.id ??
+      ""
   );
   const [note, setNote] = useState(initial?.note ?? "");
   const [isRecurring, setIsRecurring] = useState(initial?.is_recurring ?? false);
@@ -68,18 +98,69 @@ export function TransactionFormDialog({
   );
   const [errors, setErrors] = useState<FieldErrors>({});
 
+  const effectiveCatType = type === "income" ? "income" : "expense";
   const categoriesForType = useMemo(
-    () => categories.filter((c) => c.type === type),
-    [categories, type]
+    () => categories.filter((c) => c.type === effectiveCatType),
+    [categories, effectiveCatType]
   );
+
+  const selectedCategoryName = useMemo(
+    () => categories.find((c) => c.id === categoryId)?.name ?? null,
+    [categories, categoryId]
+  );
+
+  const suggestion = useMemo(() => {
+    const parsedAmt = amount.trim() === "" ? Number.NaN : Number(amount);
+    return suggestTransactionSource({
+      type,
+      note,
+      amount: parsedAmt,
+      categoryName: selectedCategoryName,
+      isRecurring,
+      historicalTransactions,
+      activeWallets,
+    });
+  }, [
+    type,
+    note,
+    amount,
+    selectedCategoryName,
+    isRecurring,
+    historicalTransactions,
+    activeWallets,
+  ]);
+
+  const suggestionDiffers =
+    suggestion !== null &&
+    (suggestion.source !== spendingSource ||
+      (suggestion.source === "wallet" && suggestion.walletId !== walletId));
 
   function handleTypeChange(next: TransactionType) {
     setType(next);
+    const nextCatType = next === "income" ? "income" : "expense";
     const stillValid = categories.some(
-      (c) => c.id === categoryId && c.type === next
+      (c) => c.id === categoryId && c.type === nextCatType
     );
     if (!stillValid) {
-      setCategoryId(categories.find((c) => c.type === next)?.id ?? "");
+      setCategoryId(categories.find((c) => c.type === nextCatType)?.id ?? "");
+    }
+    if (next === "income") {
+      setSpendingSource("bank");
+    }
+  }
+
+  function handleSourceChange(next: SpendingSource) {
+    setSpendingSource(next);
+    if (next === "wallet" && !walletId && activeWallets[0]) {
+      setWalletId(activeWallets[0].id);
+    }
+  }
+
+  function applySuggestion() {
+    if (!suggestion) return;
+    setSpendingSource(suggestion.source);
+    if (suggestion.source === "wallet" && suggestion.walletId) {
+      setWalletId(suggestion.walletId);
     }
   }
 
@@ -93,6 +174,8 @@ export function TransactionFormDialog({
       date,
       note,
       paymentMethod,
+      spendingSource,
+      walletId: spendingSource === "wallet" ? walletId || null : null,
       isRecurring,
       recurrence: isRecurring ? recurrence : null,
     };
@@ -122,14 +205,14 @@ export function TransactionFormDialog({
           </DialogTitle>
           <DialogDescription>
             {initial
-              ? "Update the details and save — changes appear instantly."
-              : "Log an expense or income in a few seconds."}
+              ? "Update amount, category, or reassign its spending source."
+              : "Assign everyday spends to a wallet or keep recurring bills on your bank account."}
           </DialogDescription>
         </DialogHeader>
 
         <form onSubmit={handleSubmit} className="space-y-4" noValidate>
-          <div className="grid grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1">
-            {(["expense", "income"] as const).map((option) => (
+          <div className="grid grid-cols-3 gap-1 rounded-xl bg-slate-100 p-1">
+            {TRANSACTION_TYPES.map((option) => (
               <button
                 key={option}
                 type="button"
@@ -139,7 +222,9 @@ export function TransactionFormDialog({
                   type === option
                     ? option === "expense"
                       ? "bg-white text-rose-600 shadow-sm"
-                      : "bg-white text-emerald-600 shadow-sm"
+                      : option === "income"
+                        ? "bg-white text-emerald-600 shadow-sm"
+                        : "bg-white text-sky-600 shadow-sm"
                     : "text-slate-500 hover:text-slate-800"
                 )}
               >
@@ -170,6 +255,94 @@ export function TransactionFormDialog({
             </div>
             {errors.amount ? (
               <p className="text-xs text-red-600">{errors.amount}</p>
+            ) : null}
+          </div>
+
+          <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50/70 p-3">
+            <Label className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+              Spending Source
+            </Label>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => handleSourceChange("bank")}
+                className={cn(
+                  "flex h-10 cursor-pointer items-center justify-center gap-2 rounded-lg border text-xs font-semibold transition-colors sm:text-sm",
+                  spendingSource === "bank"
+                    ? "border-slate-900 bg-white text-slate-900 shadow-sm"
+                    : "border-slate-200 bg-transparent text-slate-600 hover:bg-white"
+                )}
+              >
+                <Building2 className="h-4 w-4" />
+                Primary Bank
+              </button>
+              <button
+                type="button"
+                disabled={activeWallets.length === 0}
+                onClick={() => handleSourceChange("wallet")}
+                className={cn(
+                  "flex h-10 cursor-pointer items-center justify-center gap-2 rounded-lg border text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50 sm:text-sm",
+                  spendingSource === "wallet"
+                    ? "border-emerald-600 bg-emerald-50 text-emerald-700 shadow-sm"
+                    : "border-slate-200 bg-transparent text-slate-600 hover:bg-white"
+                )}
+              >
+                <WalletIcon className="h-4 w-4" />
+                Spending Wallet
+              </button>
+            </div>
+
+            {spendingSource === "wallet" ? (
+              <div className="space-y-1">
+                <select
+                  value={walletId}
+                  onChange={(e) => setWalletId(e.target.value)}
+                  aria-label="Select spending wallet"
+                  aria-invalid={Boolean(errors.walletId)}
+                  className={cn(selectClassName, "bg-white")}
+                >
+                  <option value="" disabled>
+                    Select a wallet
+                  </option>
+                  {activeWallets.map((w) => (
+                    <option key={w.id} value={w.id}>
+                      {w.name} ({formatINR(walletBalances[w.id] ?? 0)} avail.)
+                    </option>
+                  ))}
+                </select>
+                {errors.walletId ? (
+                  <p className="text-xs text-red-600">{errors.walletId}</p>
+                ) : null}
+              </div>
+            ) : activeWallets.length === 0 ? (
+              <p className="text-xs text-slate-500">
+                No spending wallets yet.{" "}
+                <Link
+                  href="/wallets"
+                  className="font-semibold text-emerald-600 hover:underline"
+                >
+                  Create one on Wallets
+                </Link>{" "}
+                to track daily pocket budgets separately.
+              </p>
+            ) : null}
+
+            {suggestion ? (
+              <div className="flex items-start justify-between gap-2 rounded-lg border border-emerald-200/80 bg-white px-2.5 py-2 text-xs">
+                <div className="flex items-start gap-1.5 text-slate-600">
+                  <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                  <span>{suggestion.reason}</span>
+                </div>
+                {suggestionDiffers ? (
+                  <button
+                    type="button"
+                    onClick={applySuggestion}
+                    className="shrink-0 cursor-pointer rounded-md bg-emerald-600 px-2 py-1 font-semibold text-white hover:bg-emerald-700"
+                  >
+                    Use {suggestion.source === "wallet" ? "Wallet" : "Bank"}
+                  </button>
+                ) : null}
+              </div>
             ) : null}
           </div>
 
@@ -242,7 +415,7 @@ export function TransactionFormDialog({
               id="tx-note"
               rows={2}
               maxLength={200}
-              placeholder="e.g. Zomato biryani, Metro card recharge"
+              placeholder="e.g. Snacks, Mess bill, Spotify subscription, Amazon refund"
               value={note}
               onChange={(e) => setNote(e.target.value)}
               aria-invalid={Boolean(errors.note)}
@@ -266,7 +439,7 @@ export function TransactionFormDialog({
               />
             </label>
             {isRecurring ? (
-              <div className="mt-3 flex items-center gap-2">
+              <div className="mt-3 flex flex-wrap items-center gap-2">
                 <span className="text-xs text-slate-500">Repeats</span>
                 <select
                   value={recurrence}
@@ -278,7 +451,7 @@ export function TransactionFormDialog({
                   <option value="weekly">Weekly</option>
                 </select>
                 <span className="text-xs text-slate-400">
-                  e.g. mess bill, Wi-Fi, subscriptions
+                  Spotify, Netflix, rent, hostel fees
                 </span>
               </div>
             ) : null}
