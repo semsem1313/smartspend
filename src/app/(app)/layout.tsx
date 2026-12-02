@@ -1,10 +1,13 @@
 import { Suspense, type ReactNode } from "react";
 import { redirect } from "next/navigation";
+import { connection } from "next/server";
 import { AppNavigation } from "@/components/app-shell/app-navigation";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 import { createClient } from "@/lib/supabase/server";
 
 async function AuthenticatedAppShell({ children }: { children: ReactNode }) {
+  await connection();
+
   if (!isSupabaseConfigured()) {
     redirect("/login?setup=required");
   }
