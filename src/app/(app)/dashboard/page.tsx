@@ -57,7 +57,7 @@ export default function DashboardPage() {
           variant="secondary"
           className="w-fit border border-emerald-200 bg-emerald-50 text-emerald-700"
         >
-          Phase 1 Active • Auth Ready
+          Phase 2 Active • Transactions Ready
         </Badge>
       </div>
 
@@ -119,14 +119,13 @@ export default function DashboardPage() {
           <div className="flex items-center gap-2">
             <Sparkles className="h-5 w-5 text-emerald-600" />
             <CardTitle className="text-lg font-semibold text-slate-900">
-              Next up: Phase 2 — Database &amp; Transactions
+              Start logging your transactions
             </CardTitle>
           </div>
           <CardDescription className="text-slate-600">
-            Your authentication and protected workspace shell are live. In Phase
-            2, we&apos;ll create your PostgreSQL tables in Supabase, seed Indian
-            student categories (Mess, Canteen, UPI, Travel), and build instant
-            transaction logging.
+            Your database schema, Indian student categories, and optimistic
+            transaction log are ready. Live monthly totals and visual charts
+            on this dashboard arrive next in Phase 3.
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -137,7 +136,7 @@ export default function DashboardPage() {
               "bg-emerald-600 text-white hover:bg-emerald-700"
             )}
           >
-            Preview Transactions Page
+            Open Transactions
             <ArrowRight className="h-4 w-4" />
           </Link>
         </CardContent>
