@@ -25,9 +25,9 @@ export const APP_NAV_ITEMS: NavItem[] = [
     icon: "transactions",
   },
   {
-    label: "Wallets",
-    mobileLabel: "Wallets",
-    href: "/wallets",
+    label: "Bank & Wallet",
+    mobileLabel: "Bank",
+    href: "/bank-wallet",
     icon: "wallets",
   },
   {

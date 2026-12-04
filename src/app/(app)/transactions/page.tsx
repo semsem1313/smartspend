@@ -22,6 +22,7 @@ async function TransactionsData() {
 
   return (
     <TransactionsManager
+      primaryBank={result.primaryBank}
       initialTransactions={result.transactions}
       categories={result.categories}
       wallets={result.wallets}
@@ -55,7 +56,8 @@ export default function TransactionsPage() {
           Transactions
         </h1>
         <p className="text-sm text-slate-500">
-          Log daily wallet spends, refunds, and primary bank recurring payments.
+          Consolidated log of bank income, wallet spends, refunds, recurring
+          bills, and internal wallet transfers.
         </p>
       </div>
 

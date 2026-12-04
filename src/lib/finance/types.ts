@@ -36,6 +36,14 @@ export interface Category {
   color: string;
 }
 
+export interface BankAccount {
+  id: string;
+  name: string;
+  initial_balance: number;
+  is_primary: boolean;
+  created_at: string;
+}
+
 export interface Wallet {
   id: string;
   name: string;
@@ -81,6 +89,9 @@ export type ActionResult<T = undefined> =
   | { ok: true; data: T }
   | { ok: false; error: string };
 
+export const BANK_ACCOUNT_COLUMNS =
+  "id, name, initial_balance, is_primary, created_at";
+
 export const TRANSACTION_COLUMNS =
   "id, category_id, type, amount, date, note, payment_method, spending_source, wallet_id, is_recurring, recurrence, created_at";
 
@@ -91,6 +102,16 @@ export const WALLET_COLUMNS =
 
 export const WALLET_ENTRY_COLUMNS =
   "id, wallet_id, entry_type, amount, date, note, created_at";
+
+export function normalizeBankAccount(row: Record<string, unknown>): BankAccount {
+  return {
+    id: String(row.id),
+    name: String(row.name),
+    initial_balance: Number(row.initial_balance ?? 0),
+    is_primary: Boolean(row.is_primary ?? true),
+    created_at: String(row.created_at),
+  };
+}
 
 export function normalizeTransaction(row: Record<string, unknown>): Transaction {
   return {

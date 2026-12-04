@@ -2,13 +2,16 @@ import "server-only";
 import { connection } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import {
+  BANK_ACCOUNT_COLUMNS,
   CATEGORY_COLUMNS,
   TRANSACTION_COLUMNS,
   WALLET_COLUMNS,
   WALLET_ENTRY_COLUMNS,
+  normalizeBankAccount,
   normalizeTransaction,
   normalizeWallet,
   normalizeWalletEntry,
+  type BankAccount,
   type Category,
   type Transaction,
   type Wallet,
@@ -18,6 +21,7 @@ import {
 export type FinanceData =
   | {
       status: "ok";
+      primaryBank: BankAccount | null;
       categories: Category[];
       transactions: Transaction[];
       wallets: Wallet[];
@@ -25,6 +29,7 @@ export type FinanceData =
     }
   | { status: "schema-missing" }
   | { status: "wallets-migration-missing" }
+  | { status: "bank-migration-missing" }
   | { status: "error"; message: string };
 
 function isMissingTableOrColumn(code: string | undefined): boolean {
@@ -40,31 +45,41 @@ export async function getFinanceData(): Promise<FinanceData> {
   await connection();
   const supabase = await createClient();
 
-  const [categoriesResult, transactionsResult, walletsResult, entriesResult] =
-    await Promise.all([
-      supabase
-        .from("categories")
-        .select(CATEGORY_COLUMNS)
-        .order("type", { ascending: true })
-        .order("name", { ascending: true }),
-      supabase
-        .from("transactions")
-        .select(TRANSACTION_COLUMNS)
-        .order("date", { ascending: false })
-        .order("created_at", { ascending: false })
-        .limit(500),
-      supabase
-        .from("wallets")
-        .select(WALLET_COLUMNS)
-        .order("archived_at", { ascending: true, nullsFirst: true })
-        .order("created_at", { ascending: false }),
-      supabase
-        .from("wallet_entries")
-        .select(WALLET_ENTRY_COLUMNS)
-        .order("date", { ascending: false })
-        .order("created_at", { ascending: false })
-        .limit(500),
-    ]);
+  const [
+    bankResult,
+    categoriesResult,
+    transactionsResult,
+    walletsResult,
+    entriesResult,
+  ] = await Promise.all([
+    supabase
+      .from("bank_accounts")
+      .select(BANK_ACCOUNT_COLUMNS)
+      .eq("is_primary", true)
+      .maybeSingle(),
+    supabase
+      .from("categories")
+      .select(CATEGORY_COLUMNS)
+      .order("type", { ascending: true })
+      .order("name", { ascending: true }),
+    supabase
+      .from("transactions")
+      .select(TRANSACTION_COLUMNS)
+      .order("date", { ascending: false })
+      .order("created_at", { ascending: false })
+      .limit(500),
+    supabase
+      .from("wallets")
+      .select(WALLET_COLUMNS)
+      .order("archived_at", { ascending: true, nullsFirst: true })
+      .order("created_at", { ascending: false }),
+    supabase
+      .from("wallet_entries")
+      .select(WALLET_ENTRY_COLUMNS)
+      .order("date", { ascending: false })
+      .order("created_at", { ascending: false })
+      .limit(500),
+  ]);
 
   if (categoriesResult.error) {
     if (isMissingTableOrColumn(categoriesResult.error.code)) {
@@ -75,7 +90,6 @@ export async function getFinanceData(): Promise<FinanceData> {
 
   if (transactionsResult.error) {
     if (isMissingTableOrColumn(transactionsResult.error.code)) {
-      // Distinguish base Phase 2 missing vs Phase 2B wallet columns missing
       const msg = transactionsResult.error.message.toLowerCase();
       if (msg.includes("spending_source") || msg.includes("wallet_id")) {
         return { status: "wallets-migration-missing" };
@@ -93,8 +107,18 @@ export async function getFinanceData(): Promise<FinanceData> {
     return { status: "error", message: walletError.message };
   }
 
+  if (bankResult.error) {
+    if (isMissingTableOrColumn(bankResult.error.code)) {
+      return { status: "bank-migration-missing" };
+    }
+    return { status: "error", message: bankResult.error.message };
+  }
+
   return {
     status: "ok",
+    primaryBank: bankResult.data
+      ? normalizeBankAccount(bankResult.data as Record<string, unknown>)
+      : null,
     categories: (categoriesResult.data ?? []) as Category[],
     transactions: (transactionsResult.data ?? []).map((row) =>
       normalizeTransaction(row as Record<string, unknown>)

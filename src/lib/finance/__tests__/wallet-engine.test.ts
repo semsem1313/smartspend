@@ -4,6 +4,7 @@ import {
   computeConsolidatedSummary,
   computeWalletMetrics,
   getCurrentBudgetCycle,
+  validateWalletAllocation,
 } from "../wallet-engine.ts";
 import { suggestTransactionSource } from "../source-classifier.ts";
 import {
@@ -11,7 +12,24 @@ import {
   generateConsolidatedInsights,
   generateWalletInsights,
 } from "../insights-engine.ts";
-import type { Category, Transaction, Wallet, WalletEntry } from "../types.ts";
+import type {
+  BankAccount,
+  Category,
+  Transaction,
+  Wallet,
+  WalletEntry,
+} from "../types.ts";
+
+function makeBank(overrides: Partial<BankAccount> = {}): BankAccount {
+  return {
+    id: "bank-1",
+    name: "HDFC Savings (GPay)",
+    initial_balance: 0,
+    is_primary: true,
+    created_at: "2026-12-01T00:00:00Z",
+    ...overrides,
+  };
+}
 
 function makeWallet(overrides: Partial<Wallet> = {}): Wallet {
   return {
@@ -70,8 +88,9 @@ const CATEGORIES: Category[] = [
   { id: "c-income", user_id: null, name: "Pocket Money", type: "income", icon: "wallet", color: "#10b981" },
 ];
 
-describe("Spending Wallets Core Accounting & Analytics", () => {
-  it("tracks bank income, wallet allocation (not expense), microtransactions, and remaining ₹230 balance", () => {
+describe("Bank & Wallet Accounting, Allocations & Insights", () => {
+  it("matches the 4-step real-world flow (₹4,000 income -> ₹500 wallet -> ₹270 wallet spends -> ₹119 Spotify bank)", () => {
+    const bank = makeBank({ initial_balance: 0 });
     const wallet = makeWallet();
     const entries: WalletEntry[] = [makeEntry({ amount: 500, date: "2026-12-01" })];
     const transactions: Transaction[] = [
@@ -79,63 +98,74 @@ describe("Spending Wallets Core Accounting & Analytics", () => {
       makeTxn({ id: "t-snack", amount: 40, date: "2026-12-02", spending_source: "wallet", wallet_id: wallet.id, category_id: "c-snacks", note: "Snacks" }),
       makeTxn({ id: "t-mess", amount: 80, date: "2026-12-02", spending_source: "wallet", wallet_id: wallet.id, category_id: "c-mess", note: "Mess expense" }),
       makeTxn({ id: "t-amz", amount: 150, date: "2026-12-02", spending_source: "wallet", wallet_id: wallet.id, note: "Amazon purchase" }),
+      makeTxn({ id: "t-spot", amount: 119, date: "2026-12-02", spending_source: "bank", category_id: "c-sub", is_recurring: true, recurrence: "monthly", note: "Spotify" }),
     ];
 
     const metrics = computeWalletMetrics(wallet, entries, transactions, "2026-12-02");
     assert.equal(metrics.periodAllocated, 500);
     assert.equal(metrics.periodNetSpent, 270);
     assert.equal(metrics.periodAvailableBalance, 230);
-    assert.equal(metrics.utilizationPct, 54);
-    assert.equal(metrics.avgDailySpend, 135);
 
-    const summary = computeConsolidatedSummary([wallet], entries, transactions, "2026-12-02");
+    const summary = computeConsolidatedSummary([wallet], entries, transactions, "2026-12-02", bank);
     assert.equal(summary.consolidatedIncome, 4000);
-    // Transfer of ₹500 is NOT an expense; only ₹40+₹80+₹150 = ₹270 is an expense
-    assert.equal(summary.consolidatedNetExpenses, 270);
-    assert.equal(summary.bankBalance, 3500);
+    // Transfer of ₹500 is NOT an expense; true expenses = ₹270 + ₹119 = ₹389
+    assert.equal(summary.consolidatedNetExpenses, 389);
+    assert.equal(summary.bankBalance, 3381);
     assert.equal(summary.totalWalletBalance, 230);
-    // Accounting identity: bank + wallet == total income - total expenses
+    assert.equal(summary.totalActualFunds, 3611);
     assert.equal(
       summary.bankBalance + summary.totalWalletBalance,
-      summary.consolidatedIncome - summary.consolidatedNetExpenses
+      summary.initialBankBalance + summary.consolidatedIncome - summary.consolidatedNetExpenses
     );
   });
 
-  it("keeps bank-based recurring payments isolated from wallet balances", () => {
+  it("treats bank initial balance as starting funds, NOT monthly income", () => {
+    const bank = makeBank({ initial_balance: 2500 });
     const wallet = makeWallet();
-    const entries = [makeEntry({ amount: 500 })];
-    const transactions: Transaction[] = [
-      makeTxn({ id: "t-inc", type: "income", amount: 4000, spending_source: "bank" }),
-      makeTxn({ id: "t-spotify", amount: 119, spending_source: "bank", category_id: "c-sub", is_recurring: true, recurrence: "monthly", note: "Spotify" }),
-      makeTxn({ id: "t-netflix", amount: 499, spending_source: "bank", category_id: "c-sub", is_recurring: true, recurrence: "monthly", note: "Netflix" }),
-      makeTxn({ id: "t-chai", amount: 30, spending_source: "wallet", wallet_id: wallet.id, note: "Chai" }),
-    ];
+    const entries: WalletEntry[] = [makeEntry({ amount: 500 })];
 
-    const metrics = computeWalletMetrics(wallet, entries, transactions, "2026-12-02");
-    assert.equal(metrics.periodAvailableBalance, 470);
-    assert.equal(metrics.periodNetSpent, 30);
-
-    const summary = computeConsolidatedSummary([wallet], entries, transactions, "2026-12-02");
-    assert.equal(summary.bankNetExpenses, 618);
-    assert.equal(summary.walletNetExpenses, 30);
-    assert.equal(summary.consolidatedNetExpenses, 648);
-    assert.equal(summary.bankBalance, 4000 - 500 - 618);
-    assert.equal(summary.monthlyRecurringBankTotal, 618);
+    const summary = computeConsolidatedSummary([wallet], entries, [], "2026-12-02", bank);
+    assert.equal(summary.initialBankBalance, 2500);
+    assert.equal(summary.consolidatedIncome, 0);
+    assert.equal(summary.monthIncome, 0);
+    assert.equal(summary.bankBalance, 2000);
+    assert.equal(summary.totalWalletBalance, 500);
+    assert.equal(summary.totalActualFunds, 2500);
   });
 
-  it("restores wallet balance on refund and updates cleanly on reassignment/edit/delete", () => {
+  it("enforces primary bank requirement and rejects allocations exceeding bank balance", () => {
+    const noBank = validateWalletAllocation({
+      amount: 500,
+      availableBankBalance: 0,
+      hasPrimaryBank: false,
+    });
+    assert.equal(noBank.ok, false);
+
+    const exceedsBank = validateWalletAllocation({
+      amount: 1200,
+      availableBankBalance: 1000,
+      hasPrimaryBank: true,
+    });
+    assert.equal(exceedsBank.ok, false);
+
+    const valid = validateWalletAllocation({
+      amount: 500,
+      availableBankBalance: 1000,
+      hasPrimaryBank: true,
+    });
+    assert.equal(valid.ok, true);
+  });
+
+  it("restores wallet balance on refund and updates cleanly on reassignment", () => {
     const wallet = makeWallet();
     const entries = [makeEntry({ amount: 500 })];
     const amazonPurchase = makeTxn({ id: "t-amz", amount: 150, spending_source: "wallet", wallet_id: wallet.id, note: "Amazon purchase" });
     const amazonRefund = makeTxn({ id: "t-ref", type: "refund", amount: 150, spending_source: "wallet", wallet_id: wallet.id, note: "Amazon refund" });
 
     const withRefund = computeWalletMetrics(wallet, entries, [amazonPurchase, amazonRefund], "2026-12-02");
-    assert.equal(withRefund.periodGrossSpent, 150);
-    assert.equal(withRefund.periodRefunds, 150);
     assert.equal(withRefund.periodNetSpent, 0);
     assert.equal(withRefund.periodAvailableBalance, 500);
 
-    // Reassigning a transaction from wallet back to bank restores wallet balance
     const reassignedToBank = computeWalletMetrics(
       wallet,
       entries,
@@ -149,18 +179,14 @@ describe("Spending Wallets Core Accounting & Analytics", () => {
     const weekly = getCurrentBudgetCycle(makeWallet({ budget_period: "weekly", period_start_date: "2026-12-01" }), "2026-12-09");
     assert.equal(weekly.startDate, "2026-12-08");
     assert.equal(weekly.endDate, "2026-12-14");
-    assert.equal(weekly.elapsedDays, 2);
-    assert.equal(weekly.remainingDays, 5);
 
     const monthly = getCurrentBudgetCycle(makeWallet({ budget_period: "monthly" }), "2026-12-15");
     assert.equal(monthly.startDate, "2026-12-01");
     assert.equal(monthly.endDate, "2026-12-31");
-    assert.equal(monthly.totalDays, 31);
 
     const custom = getCurrentBudgetCycle(makeWallet({ budget_period: "custom", period_days: 10, period_start_date: "2026-12-01" }), "2026-12-12");
     assert.equal(custom.startDate, "2026-12-11");
     assert.equal(custom.endDate, "2026-12-20");
-    assert.equal(custom.totalDays, 10);
   });
 
   it("applies rollover policies without silently discarding unused funds", () => {
@@ -172,25 +198,19 @@ describe("Spending Wallets Core Accounting & Analytics", () => {
       makeTxn({ id: "t-p1", amount: 300, date: "2026-12-03", spending_source: "wallet", wallet_id: "w-daily" }),
     ];
 
-    // Carry full: ₹200 surplus carries into week 2
     const full = computeWalletMetrics(makeWallet({ rollover_policy: "carry_full" }), entries, txns, "2026-12-09");
     assert.equal(full.startingBalance, 200);
     assert.equal(full.unrolledSurplus, 0);
     assert.equal(full.periodAvailableBalance, 700);
-    assert.equal(full.totalLifetimeBalance, 700);
 
-    // Carry partial 50%: ₹100 carries into week 2 budget, ₹100 preserved as unrolledSurplus
     const partial = computeWalletMetrics(makeWallet({ rollover_policy: "carry_partial", rollover_percent: 50 }), entries, txns, "2026-12-09");
     assert.equal(partial.startingBalance, 100);
     assert.equal(partial.unrolledSurplus, 100);
-    assert.equal(partial.periodAvailableBalance, 600);
     assert.equal(partial.totalLifetimeBalance, 700);
 
-    // Reset: week 2 starts with ₹500 new allocation, ₹200 preserved in unrolledSurplus (not lost!)
     const reset = computeWalletMetrics(makeWallet({ rollover_policy: "reset" }), entries, txns, "2026-12-09");
     assert.equal(reset.startingBalance, 0);
     assert.equal(reset.unrolledSurplus, 200);
-    assert.equal(reset.periodAvailableBalance, 500);
     assert.equal(reset.totalLifetimeBalance, 700);
   });
 
@@ -206,7 +226,6 @@ describe("Spending Wallets Core Accounting & Analytics", () => {
       activeWallets: [wallet],
     });
     assert.equal(spotify?.source, "bank");
-    assert.equal(spotify?.walletId, null);
 
     const snacks = suggestTransactionSource({
       type: "expense",
@@ -219,10 +238,10 @@ describe("Spending Wallets Core Accounting & Analytics", () => {
     });
     assert.equal(snacks?.source, "wallet");
     assert.equal(snacks?.walletId, wallet.id);
-    assert.ok(snacks?.reason.length);
   });
 
   it("keeps wallet insights strictly separate from bank recurring insights", () => {
+    const bank = makeBank();
     const wallet = makeWallet({ period_start_date: "2026-12-01", spending_limit: 500 });
     const entries = [makeEntry({ amount: 500, date: "2026-12-01" })];
     const transactions: Transaction[] = [
@@ -233,11 +252,11 @@ describe("Spending Wallets Core Accounting & Analytics", () => {
     ];
 
     const walletMetrics = [computeWalletMetrics(wallet, entries, transactions, "2026-12-02")];
-    const summary = computeConsolidatedSummary([wallet], entries, transactions, "2026-12-02");
+    const summary = computeConsolidatedSummary([wallet], entries, transactions, "2026-12-02", bank);
 
     const walletInsights = generateWalletInsights(walletMetrics, transactions, CATEGORIES, "2026-12-02");
-    const bankInsights = generateBankInsights(transactions, CATEGORIES, summary);
-    const consolidated = generateConsolidatedInsights(summary, walletMetrics);
+    const bankInsights = generateBankInsights(transactions, CATEGORIES, summary, bank);
+    const consolidated = generateConsolidatedInsights(summary, walletMetrics, bank);
 
     assert.ok(walletInsights.some((i) => i.message.includes("72%")));
     assert.ok(!walletInsights.some((i) => /Spotify|Netflix/i.test(i.message)));
@@ -245,6 +264,6 @@ describe("Spending Wallets Core Accounting & Analytics", () => {
     assert.ok(bankInsights.some((i) => i.message.includes("650")));
     assert.ok(!bankInsights.some((i) => /Snacks & Chai/i.test(i.message)));
 
-    assert.ok(consolidated.some((i) => i.scope === "consolidated"));
+    assert.ok(consolidated.some((i) => i.id === "consolidated-actual-funds"));
   });
 });

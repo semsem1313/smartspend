@@ -1,8 +1,6 @@
 "use server";
 
 import { refresh, revalidatePath } from "next/cache";
-import { isSupabaseConfigured } from "@/lib/supabase/config";
-import { createClient } from "@/lib/supabase/server";
 import {
   walletEntryInputSchema,
   walletInputSchema,
@@ -10,21 +8,34 @@ import {
   type WalletInput,
 } from "@/lib/finance/schemas";
 import {
+  BANK_ACCOUNT_COLUMNS,
+  TRANSACTION_COLUMNS,
   WALLET_COLUMNS,
   WALLET_ENTRY_COLUMNS,
+  normalizeBankAccount,
+  normalizeTransaction,
   normalizeWallet,
   normalizeWalletEntry,
   type ActionResult,
   type Wallet,
   type WalletEntry,
 } from "@/lib/finance/types";
+import {
+  computeConsolidatedSummary,
+  computeWalletMetrics,
+  round2,
+  validateWalletAllocation,
+} from "@/lib/finance/wallet-engine";
+import { formatINR, todayISODate } from "@/lib/format";
+import { isSupabaseConfigured } from "@/lib/supabase/config";
+import { createClient } from "@/lib/supabase/server";
 
 type DbError = { code?: string; message: string } | null;
 
 function friendlyError(error: DbError, fallback: string): string {
   if (!error) return fallback;
   if (error.code === "42P01" || error.code === "PGRST205") {
-    return "Spending Wallets tables are not set up yet. Run the Spending Wallets SQL migration in Supabase.";
+    return "Bank & Wallet database tables are not set up yet. Run the SQL migrations in Supabase.";
   }
   if (error.code === "23505") {
     return "An active wallet with that name already exists.";
@@ -46,13 +57,70 @@ async function getAuthedClient() {
 }
 
 function revalidateWalletRoutes(walletId?: string) {
+  revalidatePath("/bank-wallet");
   revalidatePath("/wallets");
   revalidatePath("/dashboard");
   revalidatePath("/transactions");
   revalidatePath("/insights");
   if (walletId) {
+    revalidatePath(`/bank-wallet/${walletId}`);
     revalidatePath(`/wallets/${walletId}`);
   }
+}
+
+async function fetchServerAccountState(
+  supabase: Awaited<ReturnType<typeof createClient>>
+) {
+  const [bankRes, walletsRes, entriesRes, txnsRes] = await Promise.all([
+    supabase
+      .from("bank_accounts")
+      .select(BANK_ACCOUNT_COLUMNS)
+      .eq("is_primary", true)
+      .maybeSingle(),
+    supabase.from("wallets").select(WALLET_COLUMNS),
+    supabase.from("wallet_entries").select(WALLET_ENTRY_COLUMNS),
+    supabase.from("transactions").select(TRANSACTION_COLUMNS),
+  ]);
+
+  if (bankRes.error) {
+    return {
+      ok: false as const,
+      error: friendlyError(
+        bankRes.error,
+        "Run the Bank & Wallet SQL migration first."
+      ),
+    };
+  }
+
+  const primaryBank = bankRes.data
+    ? normalizeBankAccount(bankRes.data as Record<string, unknown>)
+    : null;
+  const wallets = (walletsRes.data ?? []).map((r) =>
+    normalizeWallet(r as Record<string, unknown>)
+  );
+  const entries = (entriesRes.data ?? []).map((r) =>
+    normalizeWalletEntry(r as Record<string, unknown>)
+  );
+  const transactions = (txnsRes.data ?? []).map((r) =>
+    normalizeTransaction(r as Record<string, unknown>)
+  );
+
+  const summary = computeConsolidatedSummary(
+    wallets,
+    entries,
+    transactions,
+    todayISODate(),
+    primaryBank
+  );
+
+  return {
+    ok: true as const,
+    primaryBank,
+    wallets,
+    entries,
+    transactions,
+    summary,
+  };
 }
 
 const uuidPattern =
@@ -66,10 +134,23 @@ export async function createWallet(
 
   const parsed = walletInputSchema.safeParse(input);
   if (!parsed.success) {
-    return { ok: false, error: parsed.error.issues[0]?.message ?? "Invalid wallet details." };
+    return {
+      ok: false,
+      error: parsed.error.issues[0]?.message ?? "Invalid wallet details.",
+    };
   }
 
   const values = parsed.data;
+  const state = await fetchServerAccountState(auth.supabase);
+  if (!state.ok) return state;
+
+  const allocCheck = validateWalletAllocation({
+    amount: values.initialAllocation,
+    availableBankBalance: state.summary.bankBalance,
+    hasPrimaryBank: Boolean(state.primaryBank),
+  });
+  if (!allocCheck.ok) return allocCheck;
+
   const { data: walletRow, error: walletError } = await auth.supabase
     .from("wallets")
     .insert({
@@ -106,7 +187,7 @@ export async function createWallet(
         entry_type: "allocation",
         amount: values.initialAllocation,
         date: values.periodStartDate,
-        note: "Initial allocation from Primary Bank",
+        note: `Initial allocation from ${state.primaryBank?.name ?? "Primary Bank"}`,
       });
 
     if (entryError) {
@@ -133,7 +214,10 @@ export async function updateWallet(
 
   const parsed = walletInputSchema.safeParse(input);
   if (!parsed.success) {
-    return { ok: false, error: parsed.error.issues[0]?.message ?? "Invalid wallet details." };
+    return {
+      ok: false,
+      error: parsed.error.issues[0]?.message ?? "Invalid wallet details.",
+    };
   }
 
   const values = parsed.data;
@@ -156,7 +240,10 @@ export async function updateWallet(
     .maybeSingle();
 
   if (error || !data) {
-    return { ok: false, error: friendlyError(error, "Could not update the wallet.") };
+    return {
+      ok: false,
+      error: friendlyError(error, "Could not update the wallet."),
+    };
   }
 
   revalidateWalletRoutes(id);
@@ -194,7 +281,10 @@ export async function deleteOrArchiveWallet(
       .maybeSingle();
 
     if (error || !data) {
-      return { ok: false, error: friendlyError(error, "Could not archive wallet.") };
+      return {
+        ok: false,
+        error: friendlyError(error, "Could not archive wallet."),
+      };
     }
 
     revalidateWalletRoutes(id);
@@ -209,7 +299,10 @@ export async function deleteOrArchiveWallet(
     .select("id");
 
   if (error || !data || data.length === 0) {
-    return { ok: false, error: friendlyError(error, "Could not delete wallet.") };
+    return {
+      ok: false,
+      error: friendlyError(error, "Could not delete wallet."),
+    };
   }
 
   revalidateWalletRoutes(id);
@@ -230,7 +323,10 @@ export async function restoreWallet(id: string): Promise<ActionResult> {
     .maybeSingle();
 
   if (error || !data) {
-    return { ok: false, error: friendlyError(error, "Could not restore wallet.") };
+    return {
+      ok: false,
+      error: friendlyError(error, "Could not restore wallet."),
+    };
   }
 
   revalidateWalletRoutes(id);
@@ -246,10 +342,43 @@ export async function addWalletEntry(
 
   const parsed = walletEntryInputSchema.safeParse(input);
   if (!parsed.success) {
-    return { ok: false, error: parsed.error.issues[0]?.message ?? "Invalid transfer entry." };
+    return {
+      ok: false,
+      error: parsed.error.issues[0]?.message ?? "Invalid transfer entry.",
+    };
   }
 
   const values = parsed.data;
+  const state = await fetchServerAccountState(auth.supabase);
+  if (!state.ok) return state;
+
+  if (values.entryType === "allocation") {
+    const allocCheck = validateWalletAllocation({
+      amount: values.amount,
+      availableBankBalance: state.summary.bankBalance,
+      hasPrimaryBank: Boolean(state.primaryBank),
+    });
+    if (!allocCheck.ok) return allocCheck;
+  } else if (values.entryType === "withdrawal") {
+    const targetWallet = state.wallets.find((w) => w.id === values.walletId);
+    if (!targetWallet) {
+      return { ok: false, error: "Wallet not found." };
+    }
+    const walletBalance = computeWalletMetrics(
+      targetWallet,
+      state.entries,
+      state.transactions,
+      todayISODate()
+    ).totalLifetimeBalance;
+
+    if (values.amount > round2(Math.max(0, walletBalance))) {
+      return {
+        ok: false,
+        error: `Cannot return ${formatINR(values.amount)} — wallet only holds ${formatINR(Math.max(0, walletBalance))}.`,
+      };
+    }
+  }
+
   const { data, error } = await auth.supabase
     .from("wallet_entries")
     .insert({
@@ -264,12 +393,18 @@ export async function addWalletEntry(
     .single();
 
   if (error || !data) {
-    return { ok: false, error: friendlyError(error, "Could not record wallet entry.") };
+    return {
+      ok: false,
+      error: friendlyError(error, "Could not record wallet entry."),
+    };
   }
 
   revalidateWalletRoutes(values.walletId);
   refresh();
-  return { ok: true, data: normalizeWalletEntry(data as Record<string, unknown>) };
+  return {
+    ok: true,
+    data: normalizeWalletEntry(data as Record<string, unknown>),
+  };
 }
 
 export async function deleteWalletEntry(
@@ -287,7 +422,10 @@ export async function deleteWalletEntry(
     .select("id");
 
   if (error || !data || data.length === 0) {
-    return { ok: false, error: friendlyError(error, "Could not delete wallet entry.") };
+    return {
+      ok: false,
+      error: friendlyError(error, "Could not delete wallet entry."),
+    };
   }
 
   revalidateWalletRoutes(walletId);

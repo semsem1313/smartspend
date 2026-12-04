@@ -1,5 +1,5 @@
 import { formatINR } from "../format.ts";
-import type { Category, Transaction } from "./types.ts";
+import type { BankAccount, Category, Transaction } from "./types.ts";
 import {
   round2,
   type ConsolidatedSummary,
@@ -215,10 +215,12 @@ export function generateWalletInsights(
 export function generateBankInsights(
   transactions: Transaction[],
   categories: Category[],
-  summary: ConsolidatedSummary
+  summary: ConsolidatedSummary,
+  primaryBank?: Pick<BankAccount, "name" | "initial_balance"> | null
 ): InsightItem[] {
   const insights: InsightItem[] = [];
   const categoryById = new Map(categories.map((c) => [c.id, c]));
+  const bankLabel = primaryBank?.name ?? "Primary Bank";
 
   // Strictly only bank-sourced expenses
   const bankExpenses = transactions.filter(
@@ -228,17 +230,33 @@ export function generateBankInsights(
   const recurring = summary.upcomingRecurringBankPayments;
   const monthlyRecurringTotal = summary.monthlyRecurringBankTotal;
 
-  if (recurring.length === 0 && bankExpenses.length === 0) {
+  if (
+    !primaryBank &&
+    recurring.length === 0 &&
+    bankExpenses.length === 0 &&
+    summary.bankIncome === 0
+  ) {
     return [
       {
         id: "bank-empty",
         scope: "bank",
         severity: "info",
-        title: "No bank transactions recorded yet",
+        title: "Set up your Primary Bank account",
         message:
-          "Log your allowance/income and recurring bank bills (Spotify, Netflix, rent, hostel fees) under Primary Bank to monitor fixed commitments.",
+          "Configure your primary bank account under Bank & Wallet, then add income and recurring bills (Spotify, Netflix, rent) to monitor fixed commitments.",
       },
     ];
+  }
+
+  if (summary.bankIncome > 0 || summary.initialBankBalance > 0) {
+    insights.push({
+      id: "bank-cashflow-overview",
+      scope: "bank",
+      severity: "info",
+      title: `${bankLabel}: Cashflow summary`,
+      message: `${bankLabel} holds ${formatINR(summary.bankBalance)} available after ${formatINR(summary.bankIncome)} in recorded income, ${formatINR(summary.bankNetExpenses)} in direct bank expenses, and ${formatINR(summary.netAllocatedToWallets)} transferred to wallets.`,
+      metric: `${formatINR(summary.bankBalance)} avail.`,
+    });
   }
 
   if (recurring.length > 0) {
@@ -340,11 +358,24 @@ export function generateBankInsights(
 
 export function generateConsolidatedInsights(
   summary: ConsolidatedSummary,
-  walletMetricsList: WalletMetrics[]
+  walletMetricsList: WalletMetrics[],
+  primaryBank?: Pick<BankAccount, "name" | "initial_balance"> | null
 ): InsightItem[] {
   const insights: InsightItem[] = [];
   const totalNet = summary.consolidatedNetExpenses;
   const activeCount = walletMetricsList.filter((m) => !m.wallet.archived_at).length;
+  const bankLabel = primaryBank?.name ?? "Primary Bank";
+
+  if (primaryBank || summary.totalActualFunds > 0) {
+    insights.push({
+      id: "consolidated-actual-funds",
+      scope: "consolidated",
+      severity: "info",
+      title: "Total actual funds across Bank & Wallets",
+      message: `You currently hold ${formatINR(summary.totalActualFunds)} overall: ${formatINR(summary.bankBalance)} in ${bankLabel} and ${formatINR(summary.totalWalletBalance)} across ${activeCount} active ${activeCount === 1 ? "wallet" : "wallets"}.`,
+      metric: formatINR(summary.totalActualFunds),
+    });
+  }
 
   if (totalNet > 0) {
     const walletShare = Math.round((summary.walletNetExpenses / totalNet) * 100);

@@ -40,6 +40,7 @@ interface TransactionFormDialogProps {
   categories: Category[];
   wallets: Wallet[];
   walletBalances: Record<string, number>;
+  bankName?: string;
   historicalTransactions: Transaction[];
   initial: Transaction | null;
   defaultDate: string;
@@ -59,6 +60,7 @@ export function TransactionFormDialog({
   categories,
   wallets,
   walletBalances,
+  bankName = "Primary Bank",
   historicalTransactions,
   initial,
   defaultDate,
@@ -211,8 +213,16 @@ export function TransactionFormDialog({
         </DialogHeader>
 
         <form onSubmit={handleSubmit} className="space-y-4" noValidate>
-          <div className="grid grid-cols-3 gap-1 rounded-xl bg-slate-100 p-1">
-            {TRANSACTION_TYPES.map((option) => (
+          <div
+            className={cn(
+              "grid gap-1 rounded-xl bg-slate-100 p-1",
+              initial?.type === "income" ? "grid-cols-3" : "grid-cols-2"
+            )}
+          >
+            {(initial?.type === "income"
+              ? TRANSACTION_TYPES
+              : (["expense", "refund"] as const)
+            ).map((option) => (
               <button
                 key={option}
                 type="button"
@@ -232,6 +242,19 @@ export function TransactionFormDialog({
               </button>
             ))}
           </div>
+
+          {!initial ? (
+            <p className="text-xs text-slate-500">
+              Receiving income? Record it under{" "}
+              <Link
+                href="/bank-wallet"
+                className="font-semibold text-emerald-600 hover:underline"
+              >
+                Bank &amp; Wallet → Add Income
+              </Link>
+              .
+            </p>
+          ) : null}
 
           <div className="space-y-1.5">
             <Label htmlFor="tx-amount">Amount</Label>
@@ -267,28 +290,28 @@ export function TransactionFormDialog({
                 type="button"
                 onClick={() => handleSourceChange("bank")}
                 className={cn(
-                  "flex h-10 cursor-pointer items-center justify-center gap-2 rounded-lg border text-xs font-semibold transition-colors sm:text-sm",
+                  "flex h-10 cursor-pointer items-center justify-center gap-2 rounded-lg border px-2 text-xs font-semibold transition-colors sm:text-sm",
                   spendingSource === "bank"
                     ? "border-slate-900 bg-white text-slate-900 shadow-sm"
                     : "border-slate-200 bg-transparent text-slate-600 hover:bg-white"
                 )}
               >
-                <Building2 className="h-4 w-4" />
-                Primary Bank
+                <Building2 className="h-4 w-4 shrink-0" />
+                <span className="truncate">{bankName}</span>
               </button>
               <button
                 type="button"
-                disabled={activeWallets.length === 0}
+                disabled={activeWallets.length === 0 || type === "income"}
                 onClick={() => handleSourceChange("wallet")}
                 className={cn(
-                  "flex h-10 cursor-pointer items-center justify-center gap-2 rounded-lg border text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50 sm:text-sm",
+                  "flex h-10 cursor-pointer items-center justify-center gap-2 rounded-lg border px-2 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50 sm:text-sm",
                   spendingSource === "wallet"
                     ? "border-emerald-600 bg-emerald-50 text-emerald-700 shadow-sm"
                     : "border-slate-200 bg-transparent text-slate-600 hover:bg-white"
                 )}
               >
-                <WalletIcon className="h-4 w-4" />
-                Spending Wallet
+                <WalletIcon className="h-4 w-4 shrink-0" />
+                <span>Spending Wallet</span>
               </button>
             </div>
 
@@ -318,10 +341,10 @@ export function TransactionFormDialog({
               <p className="text-xs text-slate-500">
                 No spending wallets yet.{" "}
                 <Link
-                  href="/wallets"
+                  href="/bank-wallet"
                   className="font-semibold text-emerald-600 hover:underline"
                 >
-                  Create one on Wallets
+                  Create one in Bank &amp; Wallet
                 </Link>{" "}
                 to track daily pocket budgets separately.
               </p>

@@ -22,13 +22,15 @@ import type {
   Wallet,
   WalletPeriod,
 } from "@/lib/finance/types";
-import { todayISODate } from "@/lib/format";
+import { formatINR, todayISODate } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 interface WalletFormDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   initial: Wallet | null;
+  availableBankBalance?: number;
+  bankName?: string;
 }
 
 type FieldErrors = Partial<Record<keyof WalletInput, string>>;
@@ -40,6 +42,8 @@ export function WalletFormDialog({
   open,
   onOpenChange,
   initial,
+  availableBankBalance,
+  bankName = "Primary Bank",
 }: WalletFormDialogProps) {
   const [name, setName] = useState(initial?.name ?? "");
   const [description, setDescription] = useState(initial?.description ?? "");
@@ -60,9 +64,13 @@ export function WalletFormDialog({
       ? String(initial.target_balance)
       : ""
   );
-  const [initialAllocation, setInitialAllocation] = useState(
-    initial ? "0" : "500"
-  );
+  const [initialAllocation, setInitialAllocation] = useState(() => {
+    if (initial) return "0";
+    if (availableBankBalance !== undefined) {
+      return String(Math.max(0, Math.min(500, availableBankBalance)));
+    }
+    return "500";
+  });
   const [rolloverPolicy, setRolloverPolicy] = useState<RolloverPolicy>(
     initial?.rollover_policy ?? "carry_full"
   );
@@ -113,6 +121,17 @@ export function WalletFormDialog({
         if (key && !next[key]) next[key] = issue.message;
       }
       setErrors(next);
+      return;
+    }
+
+    if (
+      !initial &&
+      availableBankBalance !== undefined &&
+      parsed.data.initialAllocation > availableBankBalance
+    ) {
+      setErrors({
+        initialAllocation: `Allocation exceeds available ${bankName} balance (${formatINR(availableBankBalance)}).`,
+      });
       return;
     }
 
@@ -287,9 +306,16 @@ export function WalletFormDialog({
 
           {!initial ? (
             <div className="space-y-1.5 rounded-xl border border-emerald-200 bg-emerald-50/50 p-3">
-              <Label htmlFor="wallet-initial-alloc">
-                Initial allocation from Primary Bank (₹)
-              </Label>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <Label htmlFor="wallet-initial-alloc">
+                  Initial allocation from {bankName} (₹)
+                </Label>
+                {availableBankBalance !== undefined ? (
+                  <span className="text-xs font-semibold text-emerald-700">
+                    Available: {formatINR(availableBankBalance)}
+                  </span>
+                ) : null}
+              </div>
               <Input
                 id="wallet-initial-alloc"
                 type="number"
@@ -301,8 +327,14 @@ export function WalletFormDialog({
                 className="h-10 bg-white"
               />
               <p className="text-xs text-slate-600">
-                Recorded as a bank-to-wallet allocation, never counted as an
-                expense. Set to 0 to fund later.
+                Internal transfer from {bankName}, never counted as an expense.
+                {availableBankBalance !== undefined &&
+                initialAllocation.trim() !== "" &&
+                Number.isFinite(Number(initialAllocation)) &&
+                Number(initialAllocation) >= 0 &&
+                Number(initialAllocation) <= availableBankBalance
+                  ? ` Remaining bank balance: ${formatINR(Math.round((availableBankBalance - Number(initialAllocation)) * 100) / 100)}.`
+                  : " Set to 0 to allocate later."}
               </p>
               {errors.initialAllocation ? (
                 <p className="text-xs text-red-600">

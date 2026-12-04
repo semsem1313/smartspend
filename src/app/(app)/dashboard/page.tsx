@@ -68,6 +68,9 @@ async function DashboardOverview() {
   }
 
   const today = todayISODate();
+  const { primaryBank } = result;
+  const bankLabel = primaryBank?.name ?? "Primary Bank";
+
   const activeWallets = result.wallets.filter((w) => !w.archived_at);
   const activeMetrics = activeWallets.map((w) =>
     computeWalletMetrics(w, result.walletEntries, result.transactions, today)
@@ -76,7 +79,8 @@ async function DashboardOverview() {
     result.wallets,
     result.walletEntries,
     result.transactions,
-    today
+    today,
+    primaryBank
   );
 
   const periodWalletSpent = round2(
@@ -96,7 +100,8 @@ async function DashboardOverview() {
   const bankInsights = generateBankInsights(
     result.transactions,
     result.categories,
-    summary
+    summary,
+    primaryBank
   );
 
   const monthTotalSpend = summary.monthConsolidatedExpenses;
@@ -108,11 +113,42 @@ async function DashboardOverview() {
 
   return (
     <div className="space-y-6">
+      {!primaryBank ? (
+        <Card className="border-emerald-300 bg-gradient-to-r from-emerald-50 to-white">
+          <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-start gap-3">
+              <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-600 text-white">
+                <Building2 className="h-5 w-5" />
+              </span>
+              <div>
+                <CardTitle className="text-base font-bold text-slate-900">
+                  Set up your Primary Bank Account
+                </CardTitle>
+                <CardDescription className="text-slate-600">
+                  Establish your bank account and initial balance first to
+                  unlock Virtual Spending Wallets and bank income tracking.
+                </CardDescription>
+              </div>
+            </div>
+            <Link
+              href="/bank-wallet"
+              className={cn(
+                buttonVariants({ size: "lg" }),
+                "shrink-0 bg-emerald-600 px-4 text-white hover:bg-emerald-700"
+              )}
+            >
+              Open Bank &amp; Wallet
+              <ArrowRight className="h-4 w-4" />
+            </Link>
+          </CardHeader>
+        </Card>
+      ) : null}
+
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <Card className="border-slate-200/80 bg-white">
           <CardHeader className="flex flex-row items-center justify-between pb-2">
-            <CardTitle className="text-sm font-medium text-slate-500">
-              Primary Bank Balance
+            <CardTitle className="truncate text-sm font-medium text-slate-500">
+              {bankLabel}
             </CardTitle>
             <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-slate-100 text-slate-700">
               <Building2 className="h-4 w-4" />
@@ -123,7 +159,7 @@ async function DashboardOverview() {
               {formatINR(summary.bankBalance)}
             </p>
             <p className="mt-1 text-xs text-slate-500">
-              Net allocated to wallets: {formatINR(summary.netAllocatedToWallets)}
+              Total actual funds: {formatINR(summary.totalActualFunds)}
             </p>
           </CardContent>
         </Card>
@@ -191,7 +227,7 @@ async function DashboardOverview() {
           <CardHeader className="flex flex-row items-center justify-between gap-2 pb-3">
             <div>
               <CardTitle className="text-base font-semibold">
-                Spending Wallets
+                Virtual Spending Wallets
               </CardTitle>
               <CardDescription>
                 Current period spend: {formatINR(periodWalletSpent)} of{" "}
@@ -199,28 +235,39 @@ async function DashboardOverview() {
               </CardDescription>
             </div>
             <Link
-              href="/wallets"
+              href="/bank-wallet"
               className={cn(
                 buttonVariants({ size: "sm", variant: "outline" }),
                 "bg-white"
               )}
             >
-              Manage
+              Bank &amp; Wallet
               <ArrowRight className="h-3.5 w-3.5" />
             </Link>
           </CardHeader>
           <CardContent>
-            {activeMetrics.length === 0 ? (
+            {!primaryBank ? (
+              <div className="rounded-xl border border-dashed border-slate-200 p-6 text-center">
+                <p className="text-sm font-medium text-slate-700">
+                  Wallets unlock after Primary Bank setup
+                </p>
+                <p className="mt-1 text-xs text-slate-500">
+                  Add your primary bank account and balance in Bank &amp; Wallet
+                  first, then allocate funds into weekly or monthly wallets.
+                </p>
+              </div>
+            ) : activeMetrics.length === 0 ? (
               <div className="rounded-xl border border-dashed border-slate-200 p-6 text-center">
                 <p className="text-sm font-medium text-slate-700">
                   No spending wallets yet
                 </p>
                 <p className="mt-1 text-xs text-slate-500">
-                  Create a weekly &ldquo;Daily Spending&rdquo; wallet to isolate
-                  everyday chai, mess, and shopping expenses.
+                  Create a weekly &ldquo;Daily Spending&rdquo; wallet in Bank
+                  &amp; Wallet to isolate everyday chai, mess, and shopping
+                  expenses.
                 </p>
                 <Link
-                  href="/wallets"
+                  href="/bank-wallet"
                   className={cn(
                     buttonVariants({ size: "sm" }),
                     "mt-3 bg-emerald-600 text-white hover:bg-emerald-700"
@@ -242,7 +289,7 @@ async function DashboardOverview() {
                   return (
                     <Link
                       key={m.wallet.id}
-                      href={`/wallets/${m.wallet.id}`}
+                      href={`/bank-wallet/${m.wallet.id}`}
                       className="block rounded-xl border border-slate-100 p-3 transition hover:border-emerald-200 hover:bg-slate-50/60"
                     >
                       <div className="flex items-center justify-between gap-2 text-sm">
@@ -344,7 +391,7 @@ async function DashboardOverview() {
               {summary.upcomingRecurringBankPayments.length === 0 ? (
                 <p className="py-3 text-xs text-slate-500">
                   No recurring bank bills marked yet. Mark Spotify, Netflix, or
-                  rent as recurring under Primary Bank.
+                  rent as recurring under {bankLabel}.
                 </p>
               ) : (
                 <ul className="divide-y divide-slate-100">
@@ -452,7 +499,8 @@ export default function DashboardPage() {
             </Suspense>
           </h1>
           <p className="text-sm text-slate-500">
-            Primary Bank, Spending Wallets, and recurring bills at a glance.
+            Primary Bank, Virtual Spending Wallets, and recurring bills at a
+            glance.
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -460,16 +508,16 @@ export default function DashboardPage() {
             variant="secondary"
             className="w-fit border border-emerald-200 bg-emerald-50 text-emerald-700"
           >
-            Spending Wallets Live
+            Bank &amp; Wallet Active
           </Badge>
           <Link
-            href="/transactions"
+            href="/bank-wallet"
             className={cn(
               buttonVariants({ size: "sm" }),
               "bg-emerald-600 text-white hover:bg-emerald-700"
             )}
           >
-            Open Transactions
+            Bank &amp; Wallet
           </Link>
         </div>
       </div>

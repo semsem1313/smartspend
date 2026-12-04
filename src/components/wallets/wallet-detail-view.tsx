@@ -35,18 +35,23 @@ import { WalletFormDialog } from "@/components/wallets/wallet-form-dialog";
 import { generateWalletInsights } from "@/lib/finance/insights-engine";
 import type { TransactionInput } from "@/lib/finance/schemas";
 import type {
+  BankAccount,
   Category,
   Transaction,
   Wallet,
   WalletEntry,
   WalletEntryType,
 } from "@/lib/finance/types";
-import { computeWalletMetrics } from "@/lib/finance/wallet-engine";
+import {
+  computeConsolidatedSummary,
+  computeWalletMetrics,
+} from "@/lib/finance/wallet-engine";
 import { formatDateLabel, formatINR, todayISODate } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 interface WalletDetailViewProps {
   wallet: Wallet;
+  primaryBank?: BankAccount | null;
   allWallets: Wallet[];
   walletEntries: WalletEntry[];
   allTransactions: Transaction[];
@@ -55,6 +60,7 @@ interface WalletDetailViewProps {
 
 export function WalletDetailView({
   wallet,
+  primaryBank = null,
   allWallets,
   walletEntries,
   allTransactions,
@@ -118,6 +124,18 @@ export function WalletDetailView({
     return map;
   }, [allWallets, walletEntries, allTransactions, today]);
 
+  const summary = useMemo(
+    () =>
+      computeConsolidatedSummary(
+        allWallets,
+        walletEntries,
+        allTransactions,
+        today,
+        primaryBank
+      ),
+    [allWallets, walletEntries, allTransactions, today, primaryBank]
+  );
+
   const insights = useMemo(
     () => generateWalletInsights([metrics], allTransactions, categories, today),
     [metrics, allTransactions, categories, today]
@@ -178,11 +196,11 @@ export function WalletDetailView({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="space-y-1">
           <Link
-            href="/wallets"
+            href="/bank-wallet"
             className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 hover:text-slate-900"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
-            Back to Spending Wallets
+            Back to Bank &amp; Wallet
           </Link>
           <div className="flex flex-wrap items-center gap-2.5">
             <span
@@ -522,6 +540,8 @@ export function WalletDetailView({
         open={editOpen}
         onOpenChange={setEditOpen}
         initial={wallet}
+        availableBankBalance={summary.bankBalance}
+        bankName={primaryBank?.name ?? "Primary Bank"}
       />
 
       <WalletEntryDialog
@@ -530,6 +550,8 @@ export function WalletDetailView({
         onOpenChange={setEntryOpen}
         wallet={wallet}
         currentBalance={metrics.totalLifetimeBalance}
+        availableBankBalance={summary.bankBalance}
+        bankName={primaryBank?.name ?? "Primary Bank"}
         initialEntryType={entryType}
         initialAmount={entryPresetAmt}
         initialNote={entryPresetNote}
@@ -542,6 +564,7 @@ export function WalletDetailView({
         categories={categories}
         wallets={allWallets}
         walletBalances={walletBalances}
+        bankName={primaryBank?.name ?? "Primary Bank"}
         historicalTransactions={allTransactions}
         initial={editingTx}
         defaultDate={today}

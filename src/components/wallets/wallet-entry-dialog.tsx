@@ -28,6 +28,8 @@ interface WalletEntryDialogProps {
   onOpenChange: (open: boolean) => void;
   wallet: Wallet;
   currentBalance: number;
+  availableBankBalance?: number;
+  bankName?: string;
   initialEntryType?: WalletEntryType;
   initialAmount?: number;
   initialNote?: string;
@@ -38,6 +40,8 @@ export function WalletEntryDialog({
   onOpenChange,
   wallet,
   currentBalance,
+  availableBankBalance,
+  bankName = "Primary Bank",
   initialEntryType = "allocation",
   initialAmount,
   initialNote = "",
@@ -76,6 +80,24 @@ export function WalletEntryDialog({
     const parsed = walletEntryInputSchema.safeParse(input);
     if (!parsed.success) {
       setError(parsed.error.issues[0]?.message ?? "Check the entry details.");
+      return;
+    }
+
+    if (
+      entryType === "allocation" &&
+      availableBankBalance !== undefined &&
+      parsed.data.amount > availableBankBalance
+    ) {
+      setError(
+        `Transfer exceeds available ${bankName} balance (${formatINR(availableBankBalance)}).`
+      );
+      return;
+    }
+
+    if (entryType === "withdrawal" && parsed.data.amount > Math.max(0, currentBalance)) {
+      setError(
+        `Cannot return more than the wallet's balance (${formatINR(Math.max(0, currentBalance))}).`
+      );
       return;
     }
 
@@ -181,11 +203,21 @@ export function WalletEntryDialog({
             </div>
           </div>
 
-          <div className="flex items-center justify-between rounded-xl bg-slate-50 px-3.5 py-2.5 text-sm">
-            <span className="text-slate-500">Projected wallet balance</span>
-            <span className="font-bold text-slate-900 tabular-nums">
-              {formatINR(previewBalance)}
-            </span>
+          <div className="space-y-1.5 rounded-xl bg-slate-50 px-3.5 py-2.5 text-sm">
+            <div className="flex items-center justify-between">
+              <span className="text-slate-500">Projected wallet balance</span>
+              <span className="font-bold text-slate-900 tabular-nums">
+                {formatINR(previewBalance)}
+              </span>
+            </div>
+            {entryType === "allocation" && availableBankBalance !== undefined ? (
+              <div className="flex items-center justify-between text-xs text-slate-500">
+                <span>Available in {bankName}</span>
+                <span className="font-semibold text-slate-700 tabular-nums">
+                  {formatINR(availableBankBalance)}
+                </span>
+              </div>
+            ) : null}
           </div>
 
           <DialogFooter>

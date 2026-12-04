@@ -12,6 +12,47 @@ import {
 const isoDateRegex = /^\d{4}-\d{2}-\d{2}$/;
 const hexColorRegex = /^#[0-9a-fA-F]{6}$/;
 
+export const bankAccountInputSchema = z.object({
+  name: z
+    .string()
+    .trim()
+    .min(1, "Enter your primary bank or account name.")
+    .max(60, "Keep the account name under 60 characters."),
+  initialBalance: z
+    .number({ error: "Enter a valid available balance." })
+    .min(0, "Initial balance cannot be negative.")
+    .max(100_000_000, "Amount is too large.")
+    .transform((value) => Math.round(value * 100) / 100),
+});
+
+export type BankAccountInput = z.input<typeof bankAccountInputSchema>;
+
+export const bankIncomeInputSchema = z
+  .object({
+    amount: z
+      .number({ error: "Enter a valid income amount." })
+      .positive("Income amount must be greater than ₹0.")
+      .max(10_000_000, "Amount is too large.")
+      .transform((value) => Math.round(value * 100) / 100),
+    categoryId: z.uuid("Pick an income category.").nullable(),
+    date: z.string().regex(isoDateRegex, "Pick a valid date."),
+    paymentMethod: z.enum(PAYMENT_METHODS),
+    note: z
+      .string()
+      .trim()
+      .max(200, "Note must be 200 characters or fewer.")
+      .optional()
+      .transform((value) => (value && value.length > 0 ? value : null)),
+    isRecurring: z.boolean().default(false),
+    recurrence: z.enum(RECURRENCES).nullable().default(null),
+  })
+  .transform((data) => ({
+    ...data,
+    recurrence: data.isRecurring ? (data.recurrence ?? "monthly") : null,
+  }));
+
+export type BankIncomeInput = z.input<typeof bankIncomeInputSchema>;
+
 export const transactionInputSchema = z
   .object({
     type: z.enum(TRANSACTION_TYPES),
@@ -34,7 +75,7 @@ export const transactionInputSchema = z
     recurrence: z.enum(RECURRENCES).nullable(),
   })
   .superRefine((data, ctx) => {
-    if (data.spendingSource === "wallet" && !data.walletId) {
+    if (data.type !== "income" && data.spendingSource === "wallet" && !data.walletId) {
       ctx.addIssue({
         code: "custom",
         path: ["walletId"],
@@ -42,11 +83,15 @@ export const transactionInputSchema = z
       });
     }
   })
-  .transform((data) => ({
-    ...data,
-    walletId: data.spendingSource === "wallet" ? data.walletId : null,
-    recurrence: data.isRecurring ? (data.recurrence ?? "monthly") : null,
-  }));
+  .transform((data) => {
+    const effectiveSource = data.type === "income" ? "bank" : data.spendingSource;
+    return {
+      ...data,
+      spendingSource: effectiveSource,
+      walletId: effectiveSource === "wallet" ? data.walletId : null,
+      recurrence: data.isRecurring ? (data.recurrence ?? "monthly") : null,
+    };
+  });
 
 export type TransactionInput = z.input<typeof transactionInputSchema>;
 export type TransactionValues = z.output<typeof transactionInputSchema>;

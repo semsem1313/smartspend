@@ -65,6 +65,7 @@ function toRow(values: ReturnType<typeof transactionInputSchema.parse>) {
 function revalidateFinanceRoutes() {
   revalidatePath("/dashboard");
   revalidatePath("/transactions");
+  revalidatePath("/bank-wallet");
   revalidatePath("/wallets");
   revalidatePath("/insights");
 }

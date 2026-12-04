@@ -107,7 +107,8 @@ export async function POST(request: Request) {
     finance.wallets,
     finance.walletEntries,
     finance.transactions,
-    today
+    today,
+    finance.primaryBank
   );
 
   const walletInsights = generateWalletInsights(
@@ -119,19 +120,23 @@ export async function POST(request: Request) {
   const bankInsights = generateBankInsights(
     finance.transactions,
     finance.categories,
-    summary
+    summary,
+    finance.primaryBank
   );
   const consolidatedInsights = generateConsolidatedInsights(
     summary,
-    walletMetrics
+    walletMetrics,
+    finance.primaryBank
   );
 
+  const bankLabel = finance.primaryBank?.name ?? "Primary Bank";
   const walletFacts = walletMetrics.map(
     (m) =>
       `Wallet "${m.wallet.name}" (${m.wallet.budget_period}): available ${formatINR(m.periodAvailableBalance)}, spent ${formatINR(m.periodNetSpent)} / limit ${formatINR(m.spendingLimit)} (${m.utilizationPct}%), avg ${formatINR(m.avgDailySpend)}/day.`
   );
   const bankFacts = [
-    `Primary Bank balance: ${formatINR(summary.bankBalance)}.`,
+    `${bankLabel} available balance: ${formatINR(summary.bankBalance)} (opening balance ${formatINR(summary.initialBankBalance)}).`,
+    `Total bank income received: ${formatINR(summary.bankIncome)}.`,
     `Bank net expenses: ${formatINR(summary.bankNetExpenses)}.`,
     `Monthly recurring bank payments (${summary.upcomingRecurringBankPayments.length} items): ${formatINR(summary.monthlyRecurringBankTotal)}/mo.`,
   ];
@@ -177,8 +182,8 @@ export async function POST(request: Request) {
   } else {
     scopedInsightMessages = consolidatedInsights.map((i) => i.message);
     scopedContext = [
-      "SCOPE: CONSOLIDATED OVERVIEW. Wallet allocations are transfers, NEVER expenses.",
-      `Bank balance: ${formatINR(summary.bankBalance)}, Total wallet balance: ${formatINR(summary.totalWalletBalance)}, Net allocated to wallets: ${formatINR(summary.netAllocatedToWallets)}.`,
+      "SCOPE: CONSOLIDATED OVERVIEW. Wallet allocations are internal transfers, NEVER expenses. Initial bank balance is starting funds, NOT monthly income.",
+      `${bankLabel} balance: ${formatINR(summary.bankBalance)}, Total wallet balance: ${formatINR(summary.totalWalletBalance)}, Total actual funds: ${formatINR(summary.totalActualFunds)}, Net allocated to wallets: ${formatINR(summary.netAllocatedToWallets)}.`,
       `Consolidated income: ${formatINR(summary.consolidatedIncome)}, Bank net expenses: ${formatINR(summary.bankNetExpenses)}, Wallet net expenses: ${formatINR(summary.walletNetExpenses)}, Total true expenses: ${formatINR(summary.consolidatedNetExpenses)}.`,
       `This month savings rate: ${summary.monthSavingsRate}%.`,
       `Insights: ${scopedInsightMessages.join(" | ")}`,

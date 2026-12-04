@@ -39,7 +39,8 @@ async function InsightsData() {
     result.wallets,
     result.walletEntries,
     result.transactions,
-    today
+    today,
+    result.primaryBank
   );
 
   const walletInsights = generateWalletInsights(
@@ -51,11 +52,13 @@ async function InsightsData() {
   const bankInsights = generateBankInsights(
     result.transactions,
     result.categories,
-    summary
+    summary,
+    result.primaryBank
   );
   const consolidatedInsights = generateConsolidatedInsights(
     summary,
-    walletMetrics
+    walletMetrics,
+    result.primaryBank
   );
 
   return (

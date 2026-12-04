@@ -1,4 +1,5 @@
 import type {
+  BankAccount,
   Transaction,
   Wallet,
   WalletEntry,
@@ -265,6 +266,7 @@ export interface UpcomingRecurringPayment {
 }
 
 export interface ConsolidatedSummary {
+  initialBankBalance: number;
   bankIncome: number;
   bankGrossExpenses: number;
   bankRefunds: number;
@@ -279,6 +281,7 @@ export interface ConsolidatedSummary {
   netAllocatedToWallets: number;
   bankBalance: number;
   totalWalletBalance: number;
+  totalActualFunds: number;
   consolidatedIncome: number;
   consolidatedNetExpenses: number;
   monthIncome: number;
@@ -288,6 +291,30 @@ export interface ConsolidatedSummary {
   monthSavingsRate: number;
   upcomingRecurringBankPayments: UpcomingRecurringPayment[];
   monthlyRecurringBankTotal: number;
+}
+
+export function validateWalletAllocation(params: {
+  amount: number;
+  availableBankBalance: number;
+  hasPrimaryBank: boolean;
+}): { ok: true } | { ok: false; error: string } {
+  const { amount, availableBankBalance, hasPrimaryBank } = params;
+  if (!hasPrimaryBank) {
+    return {
+      ok: false,
+      error: "Set up your Primary Bank account before creating or funding a wallet.",
+    };
+  }
+  if (!Number.isFinite(amount) || amount < 0) {
+    return { ok: false, error: "Enter a valid allocation amount." };
+  }
+  if (amount > round2(availableBankBalance)) {
+    return {
+      ok: false,
+      error: `Allocation (₹${amount.toLocaleString("en-IN")}) exceeds your available Primary Bank balance (₹${round2(availableBankBalance).toLocaleString("en-IN")}).`,
+    };
+  }
+  return { ok: true };
 }
 
 function getNextRecurringDueDate(lastDateISO: string, recurrence: "weekly" | "monthly", todayISO: string): string {
@@ -324,7 +351,8 @@ export function computeConsolidatedSummary(
   wallets: Wallet[],
   entries: WalletEntry[],
   transactions: Transaction[],
-  todayISO: string
+  todayISO: string,
+  primaryBank?: Pick<BankAccount, "initial_balance"> | null
 ): ConsolidatedSummary {
   const monthPrefix = todayISO.slice(0, 7);
 
@@ -392,6 +420,7 @@ export function computeConsolidatedSummary(
     walletMetrics.reduce((sum, m) => sum + m.totalLifetimeBalance, 0)
   );
 
+  const initialBankBalance = round2(primaryBank?.initial_balance ?? 0);
   const bankIncomeR = round2(bankIncome);
   const bankGrossR = round2(bankGrossExpenses);
   const bankRefundsR = round2(bankRefunds);
@@ -408,8 +437,9 @@ export function computeConsolidatedSummary(
   const netAllocatedToWallets = round2(totalAllocatedR - totalWithdrawnR);
 
   const bankBalance = round2(
-    bankIncomeR + bankRefundsR - bankGrossR - netAllocatedToWallets
+    initialBankBalance + bankIncomeR + bankRefundsR - bankGrossR - netAllocatedToWallets
   );
+  const totalActualFunds = round2(bankBalance + totalWalletBalance);
 
   const consolidatedIncome = round2(bankIncomeR + walletIncomeR);
   const consolidatedNetExpenses = round2(bankNetExpenses + walletNetExpenses);
@@ -447,6 +477,7 @@ export function computeConsolidatedSummary(
   );
 
   return {
+    initialBankBalance,
     bankIncome: bankIncomeR,
     bankGrossExpenses,
     bankRefunds: bankRefundsR,
@@ -461,6 +492,7 @@ export function computeConsolidatedSummary(
     netAllocatedToWallets,
     bankBalance,
     totalWalletBalance,
+    totalActualFunds,
     consolidatedIncome,
     consolidatedNetExpenses,
     monthIncome: monthIncomeR,

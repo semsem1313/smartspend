@@ -6,7 +6,9 @@ import {
   useState,
   useTransition,
 } from "react";
+import Link from "next/link";
 import {
+  ArrowLeftRight,
   Building2,
   Pencil,
   Plus,
@@ -27,7 +29,7 @@ import {
 import { CategoryIconBadge } from "@/components/transactions/category-icon-badge";
 import { CategoryManagerDialog } from "@/components/transactions/category-manager-dialog";
 import { TransactionFormDialog } from "@/components/transactions/transaction-form-dialog";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import {
   Dialog,
@@ -43,6 +45,7 @@ import {
   type TransactionInput,
 } from "@/lib/finance/schemas";
 import type {
+  BankAccount,
   Category,
   Transaction,
   Wallet,
@@ -53,6 +56,10 @@ import { formatDateLabel, formatINR, todayISODate } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 type ListItem = Transaction & { pending?: boolean };
+
+type TimelineItem =
+  | { kind: "transaction"; date: string; created_at: string; data: ListItem }
+  | { kind: "transfer"; date: string; created_at: string; data: WalletEntry };
 
 type OptimisticAction =
   | { kind: "add"; item: ListItem }
@@ -84,6 +91,7 @@ const selectClassName =
   "h-10 rounded-lg border border-input bg-white px-3 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50";
 
 interface TransactionsManagerProps {
+  primaryBank: BankAccount | null;
   initialTransactions: Transaction[];
   categories: Category[];
   wallets: Wallet[];
@@ -91,6 +99,7 @@ interface TransactionsManagerProps {
 }
 
 export function TransactionsManager({
+  primaryBank,
   initialTransactions,
   categories,
   wallets,
@@ -110,10 +119,14 @@ export function TransactionsManager({
   const [deleteTarget, setDeleteTarget] = useState<ListItem | null>(null);
 
   const [search, setSearch] = useState("");
-  const [typeFilter, setTypeFilter] = useState<"all" | "income" | "expense" | "refund">("all");
+  const [typeFilter, setTypeFilter] = useState<
+    "all" | "income" | "expense" | "refund" | "transfer"
+  >("all");
   const [sourceFilter, setSourceFilter] = useState<string>("all");
   const [categoryFilter, setCategoryFilter] = useState("all");
   const [monthFilter, setMonthFilter] = useState("");
+
+  const bankLabel = primaryBank?.name ?? "Primary Bank";
 
   const categoryById = useMemo(
     () => new Map(categories.map((c) => [c.id, c])),
@@ -135,9 +148,53 @@ export function TransactionsManager({
     return map;
   }, [wallets, walletEntries, transactions]);
 
+  const timeline = useMemo(() => {
+    const combined: TimelineItem[] = [
+      ...transactions.map((t) => ({
+        kind: "transaction" as const,
+        date: t.date,
+        created_at: t.created_at,
+        data: t,
+      })),
+      ...walletEntries.map((e) => ({
+        kind: "transfer" as const,
+        date: e.date,
+        created_at: e.created_at,
+        data: e,
+      })),
+    ];
+    return combined.sort((a, b) =>
+      a.date === b.date
+        ? b.created_at.localeCompare(a.created_at)
+        : b.date.localeCompare(a.date)
+    );
+  }, [transactions, walletEntries]);
+
   const filtered = useMemo(() => {
     const query = search.trim().toLowerCase();
-    return transactions.filter((t) => {
+    return timeline.filter((entry) => {
+      if (monthFilter && !entry.date.startsWith(monthFilter)) return false;
+
+      if (entry.kind === "transfer") {
+        if (typeFilter !== "all" && typeFilter !== "transfer") return false;
+        if (categoryFilter !== "all") return false;
+        const walletName = walletById.get(entry.data.wallet_id)?.name ?? "Wallet";
+        if (
+          sourceFilter.startsWith("wallet:") &&
+          entry.data.wallet_id !== sourceFilter.slice(7)
+        ) {
+          return false;
+        }
+        if (query) {
+          const haystack =
+            `${entry.data.note ?? ""} ${walletName} ${bankLabel} internal transfer allocation`.toLowerCase();
+          if (!haystack.includes(query)) return false;
+        }
+        return true;
+      }
+
+      const t = entry.data;
+      if (typeFilter === "transfer") return false;
       if (typeFilter !== "all" && t.type !== typeFilter) return false;
       if (sourceFilter === "bank" && t.spending_source !== "bank") return false;
       if (sourceFilter === "wallet_all" && t.spending_source !== "wallet")
@@ -149,14 +206,13 @@ export function TransactionsManager({
         return false;
       }
       if (categoryFilter !== "all" && t.category_id !== categoryFilter) return false;
-      if (monthFilter && !t.date.startsWith(monthFilter)) return false;
       if (query) {
         const categoryName = t.category_id
           ? (categoryById.get(t.category_id)?.name ?? "")
           : "";
         const walletName = t.wallet_id
           ? (walletById.get(t.wallet_id)?.name ?? "")
-          : "Primary Bank";
+          : bankLabel;
         const haystack =
           `${t.note ?? ""} ${categoryName} ${t.payment_method} ${walletName}`.toLowerCase();
         if (!haystack.includes(query)) return false;
@@ -164,7 +220,7 @@ export function TransactionsManager({
       return true;
     });
   }, [
-    transactions,
+    timeline,
     typeFilter,
     sourceFilter,
     categoryFilter,
@@ -172,13 +228,17 @@ export function TransactionsManager({
     search,
     categoryById,
     walletById,
+    bankLabel,
   ]);
 
+  // Transfers are internal allocations, NEVER counted in income or expenses
   const totals = useMemo(() => {
     let income = 0;
     let grossExpense = 0;
     let refunds = 0;
-    for (const t of filtered) {
+    for (const entry of filtered) {
+      if (entry.kind !== "transaction") continue;
+      const t = entry.data;
       if (t.type === "income") income += t.amount;
       else if (t.type === "refund") refunds += t.amount;
       else grossExpense += t.amount;
@@ -188,11 +248,11 @@ export function TransactionsManager({
   }, [filtered]);
 
   const groups = useMemo(() => {
-    const map = new Map<string, ListItem[]>();
-    for (const t of filtered) {
-      const list = map.get(t.date) ?? [];
-      list.push(t);
-      map.set(t.date, list);
+    const map = new Map<string, TimelineItem[]>();
+    for (const entry of filtered) {
+      const list = map.get(entry.date) ?? [];
+      list.push(entry);
+      map.set(entry.date, list);
     }
     return Array.from(map.entries());
   }, [filtered]);
@@ -295,14 +355,39 @@ export function TransactionsManager({
 
   return (
     <div className="space-y-5">
+      {!primaryBank ? (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50/70 px-4 py-3 text-sm text-amber-900">
+          <span>
+            Set up your <strong>Primary Bank</strong> in Bank &amp; Wallet to
+            record income and unlock Spending Wallets.
+          </span>
+          <Link
+            href="/bank-wallet"
+            className="font-semibold text-amber-950 underline"
+          >
+            Go to Bank &amp; Wallet →
+          </Link>
+        </div>
+      ) : null}
+
       <div className="flex flex-wrap items-center gap-2">
         <Button
           onClick={openCreate}
           className="h-10 cursor-pointer bg-emerald-600 px-4 text-white hover:bg-emerald-700"
         >
           <Plus className="h-4 w-4" />
-          Add transaction
+          Add expense / refund
         </Button>
+        <Link
+          href="/bank-wallet"
+          className={cn(
+            buttonVariants({ variant: "outline" }),
+            "h-10 border-slate-200 bg-white px-4"
+          )}
+        >
+          <Building2 className="h-4 w-4" />
+          Bank income &amp; transfers
+        </Link>
         <Button
           variant="outline"
           onClick={() => setCategoriesOpen(true)}
@@ -314,9 +399,9 @@ export function TransactionsManager({
       </div>
 
       <div className="grid gap-3 sm:grid-cols-3">
-        <SummaryTile label="Income" value={formatINR(totals.income)} tone="emerald" />
+        <SummaryTile label="Income (Bank)" value={formatINR(totals.income)} tone="emerald" />
         <SummaryTile
-          label="Net Expenses (after refunds)"
+          label="Net Expenses (transfers excluded)"
           value={formatINR(totals.expense)}
           tone="rose"
         />
@@ -345,10 +430,11 @@ export function TransactionsManager({
             className={selectClassName}
             aria-label="Filter by type"
           >
-            <option value="all">All types</option>
+            <option value="all">All activity</option>
             <option value="expense">Expenses</option>
             <option value="income">Income</option>
             <option value="refund">Refunds</option>
+            <option value="transfer">Internal Transfers</option>
           </select>
           <select
             value={sourceFilter}
@@ -357,7 +443,7 @@ export function TransactionsManager({
             aria-label="Filter by spending source"
           >
             <option value="all">All sources</option>
-            <option value="bank">Primary Bank</option>
+            <option value="bank">{bankLabel}</option>
             <option value="wallet_all">All Wallets</option>
             {wallets.map((w) => (
               <option key={w.id} value={`wallet:${w.id}`}>
@@ -405,17 +491,17 @@ export function TransactionsManager({
         </CardContent>
       </Card>
 
-      {transactions.length === 0 ? (
+      {timeline.length === 0 ? (
         <Card className="border-dashed border-slate-300 bg-white">
           <CardContent className="flex flex-col items-center gap-3 py-10 text-center">
             <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-600">
               <WalletCards className="h-6 w-6" />
             </span>
             <div>
-              <p className="font-semibold text-slate-900">No transactions yet</p>
+              <p className="font-semibold text-slate-900">No activity yet</p>
               <p className="mt-1 max-w-sm text-sm text-slate-500">
-                Log your bank income, wallet microtransactions, or recurring
-                subscriptions to see source-separated analytics.
+                Record income and wallet transfers under Bank &amp; Wallet, or
+                log expenses and refunds right here.
               </p>
             </div>
             <Button
@@ -423,7 +509,7 @@ export function TransactionsManager({
               className="h-10 cursor-pointer bg-emerald-600 px-4 text-white hover:bg-emerald-700"
             >
               <Plus className="h-4 w-4" />
-              Log your first transaction
+              Log an expense
             </Button>
           </CardContent>
         </Card>
@@ -442,7 +528,53 @@ export function TransactionsManager({
               </h2>
               <Card className="gap-0 border-slate-200/80 bg-white py-0">
                 <ul className="divide-y divide-slate-100">
-                  {items.map((t) => {
+                  {items.map((entry) => {
+                    if (entry.kind === "transfer") {
+                      const e = entry.data;
+                      const targetWallet = walletById.get(e.wallet_id);
+                      const wName = targetWallet?.name ?? "Wallet";
+                      const transferTitle =
+                        e.entry_type === "allocation"
+                          ? `${bankLabel} → ${wName}`
+                          : e.entry_type === "withdrawal"
+                            ? `${wName} → ${bankLabel}`
+                            : `Balance Adjustment · ${wName}`;
+
+                      return (
+                        <li
+                          key={`transfer-${e.id}`}
+                          className="flex items-center gap-3 bg-slate-50/50 px-4 py-3"
+                        >
+                          <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600">
+                            <ArrowLeftRight className="h-5 w-5" />
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <p className="truncate font-medium text-slate-900">
+                                {transferTitle}
+                              </p>
+                              <span className="inline-flex items-center rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-medium text-indigo-700">
+                                Internal Transfer
+                              </span>
+                            </div>
+                            <p className="mt-0.5 truncate text-xs text-slate-500">
+                              {e.note || "Not counted as income or expense"}
+                            </p>
+                          </div>
+                          <p className="shrink-0 text-right font-semibold text-indigo-700 tabular-nums">
+                            {formatINR(Math.abs(e.amount))}
+                          </p>
+                          <Link
+                            href={`/bank-wallet/${e.wallet_id}`}
+                            className="shrink-0 text-xs font-medium text-slate-500 hover:text-slate-900 hover:underline"
+                          >
+                            Details
+                          </Link>
+                        </li>
+                      );
+                    }
+
+                    const t = entry.data;
                     const category = t.category_id
                       ? categoryById.get(t.category_id)
                       : undefined;
@@ -450,6 +582,7 @@ export function TransactionsManager({
                       t.spending_source === "wallet" && t.wallet_id
                         ? walletById.get(t.wallet_id)
                         : undefined;
+
                     return (
                       <li
                         key={t.id}
@@ -487,7 +620,7 @@ export function TransactionsManager({
                             ) : (
                               <span className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-1.5 py-0.5 font-medium text-slate-600">
                                 <Building2 className="h-3 w-3" />
-                                Bank
+                                {bankLabel}
                               </span>
                             )}
                             {t.is_recurring ? (
@@ -568,6 +701,7 @@ export function TransactionsManager({
         categories={categories}
         wallets={wallets}
         walletBalances={walletBalances}
+        bankName={bankLabel}
         historicalTransactions={transactions}
         initial={editing}
         defaultDate={defaultDate}
@@ -591,7 +725,7 @@ export function TransactionsManager({
             <DialogTitle className="text-lg font-semibold">Delete transaction?</DialogTitle>
             <DialogDescription>
               {deleteTarget
-                ? `${deleteTarget.note || "This transaction"} · ${formatINR(deleteTarget.amount)} will be permanently removed and any linked balance will recalculate.`
+                ? `${deleteTarget.note || "This transaction"} · ${formatINR(deleteTarget.amount)} will be permanently removed and your bank/wallet balances will recalculate.`
                 : null}
             </DialogDescription>
           </DialogHeader>
