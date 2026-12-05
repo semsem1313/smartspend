@@ -67,7 +67,7 @@ export async function getFinanceData(): Promise<FinanceData> {
       .select(TRANSACTION_COLUMNS)
       .order("date", { ascending: false })
       .order("created_at", { ascending: false })
-      .limit(500),
+      .limit(2000),
     supabase
       .from("wallets")
       .select(WALLET_COLUMNS)
@@ -78,7 +78,7 @@ export async function getFinanceData(): Promise<FinanceData> {
       .select(WALLET_ENTRY_COLUMNS)
       .order("date", { ascending: false })
       .order("created_at", { ascending: false })
-      .limit(500),
+      .limit(2000),
   ]);
 
   if (categoriesResult.error) {

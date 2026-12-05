@@ -1,48 +1,79 @@
+import { Suspense } from "react";
 import type { Metadata } from "next";
-import { BarChart3 } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
+import { MigrationNotice } from "@/components/finance/migration-notice";
+import { ReportsDashboard } from "@/components/reports/reports-dashboard";
+import { getFinanceData } from "@/lib/finance/queries";
+import { todayISODate } from "@/lib/format";
 
 export const metadata: Metadata = {
   title: "Reports — SmartSpend",
 };
 
-export default function ReportsPage() {
+async function ReportsContent() {
+  const result = await getFinanceData();
+
+  if (result.status !== "ok") {
+    return (
+      <MigrationNotice
+        status={result.status}
+        message={result.status === "error" ? result.message : undefined}
+      />
+    );
+  }
+
+  const today = todayISODate();
+
   return (
-    <div className="space-y-6">
+    <ReportsDashboard
+      primaryBank={result.primaryBank}
+      categories={result.categories}
+      transactions={result.transactions}
+      wallets={result.wallets}
+      walletEntries={result.walletEntries}
+      initialToday={today}
+    />
+  );
+}
+
+function ReportsSkeleton() {
+  return (
+    <div className="space-y-6" aria-busy="true" aria-label="Loading reports">
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">
-            Reports &amp; Analytics
-          </h1>
-          <p className="text-sm text-slate-500">
-            Explore monthly trends and category breakdowns.
-          </p>
+        <div className="space-y-2">
+          <div className="h-8 w-56 animate-pulse rounded-lg bg-slate-200/70" />
+          <div className="h-4 w-80 animate-pulse rounded-md bg-slate-200/60" />
         </div>
-        <Badge variant="outline" className="w-fit">
-          Coming in Phase 3
-        </Badge>
+        <div className="h-9 w-44 animate-pulse rounded-lg bg-slate-200/70" />
       </div>
 
-      <Card className="border-dashed border-slate-300 bg-white">
-        <CardHeader className="items-center text-center">
-          <div className="mb-2 flex h-12 w-12 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-600">
-            <BarChart3 className="h-6 w-6" />
-          </div>
-          <CardTitle>Visual Reports arrive in Phase 3</CardTitle>
-          <CardDescription className="max-w-md">
-            Interactive Bar, Pie, and Line charts powered by real PostgreSQL
-            aggregations and custom date-range filters.
-          </CardDescription>
-        </CardHeader>
-        <CardContent />
-      </Card>
+      <div className="h-16 animate-pulse rounded-xl bg-slate-200/60" />
+
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        {[0, 1, 2, 3].map((i) => (
+          <div
+            key={i}
+            className="h-28 animate-pulse rounded-xl bg-slate-200/70"
+          />
+        ))}
+      </div>
+
+      <div className="grid gap-6 lg:grid-cols-2">
+        <div className="h-80 animate-pulse rounded-xl bg-slate-200/60" />
+        <div className="h-80 animate-pulse rounded-xl bg-slate-200/60" />
+      </div>
+
+      <div className="grid gap-6 lg:grid-cols-2">
+        <div className="h-80 animate-pulse rounded-xl bg-slate-200/60" />
+        <div className="h-80 animate-pulse rounded-xl bg-slate-200/60" />
+      </div>
     </div>
+  );
+}
+
+export default function ReportsPage() {
+  return (
+    <Suspense fallback={<ReportsSkeleton />}>
+      <ReportsContent />
+    </Suspense>
   );
 }
