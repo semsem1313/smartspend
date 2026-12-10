@@ -61,6 +61,8 @@ function revalidateWalletRoutes(walletId?: string) {
   revalidatePath("/wallets");
   revalidatePath("/dashboard");
   revalidatePath("/transactions");
+  revalidatePath("/budgets");
+  revalidatePath("/reports");
   revalidatePath("/insights");
   if (walletId) {
     revalidatePath(`/bank-wallet/${walletId}`);

@@ -67,6 +67,8 @@ function revalidateFinanceRoutes() {
   revalidatePath("/transactions");
   revalidatePath("/bank-wallet");
   revalidatePath("/wallets");
+  revalidatePath("/budgets");
+  revalidatePath("/reports");
   revalidatePath("/insights");
 }
 

@@ -44,6 +44,15 @@ export interface BankAccount {
   created_at: string;
 }
 
+export interface CategoryBudget {
+  id: string;
+  category_id: string;
+  month: string;
+  amount: number;
+  alert_threshold_pct: number;
+  created_at: string;
+}
+
 export interface Wallet {
   id: string;
   name: string;
@@ -102,6 +111,9 @@ export const WALLET_COLUMNS =
 
 export const WALLET_ENTRY_COLUMNS =
   "id, wallet_id, entry_type, amount, date, note, created_at";
+
+export const CATEGORY_BUDGET_COLUMNS =
+  "id, category_id, month, amount, alert_threshold_pct, created_at";
 
 export function normalizeBankAccount(row: Record<string, unknown>): BankAccount {
   return {
@@ -163,6 +175,19 @@ export function normalizeWalletEntry(row: Record<string, unknown>): WalletEntry 
     amount: Number(row.amount),
     date: String(row.date),
     note: (row.note as string | null) ?? null,
+    created_at: String(row.created_at),
+  };
+}
+
+export function normalizeCategoryBudget(
+  row: Record<string, unknown>
+): CategoryBudget {
+  return {
+    id: String(row.id),
+    category_id: String(row.category_id),
+    month: String(row.month),
+    amount: Number(row.amount),
+    alert_threshold_pct: Number(row.alert_threshold_pct ?? 80),
     created_at: String(row.created_at),
   };
 }

@@ -3,16 +3,19 @@ import { connection } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import {
   BANK_ACCOUNT_COLUMNS,
+  CATEGORY_BUDGET_COLUMNS,
   CATEGORY_COLUMNS,
   TRANSACTION_COLUMNS,
   WALLET_COLUMNS,
   WALLET_ENTRY_COLUMNS,
   normalizeBankAccount,
+  normalizeCategoryBudget,
   normalizeTransaction,
   normalizeWallet,
   normalizeWalletEntry,
   type BankAccount,
   type Category,
+  type CategoryBudget,
   type Transaction,
   type Wallet,
   type WalletEntry,
@@ -26,6 +29,8 @@ export type FinanceData =
       transactions: Transaction[];
       wallets: Wallet[];
       walletEntries: WalletEntry[];
+      budgets: CategoryBudget[];
+      budgetsTableReady: boolean;
     }
   | { status: "schema-missing" }
   | { status: "wallets-migration-missing" }
@@ -51,6 +56,7 @@ export async function getFinanceData(): Promise<FinanceData> {
     transactionsResult,
     walletsResult,
     entriesResult,
+    budgetsResult,
   ] = await Promise.all([
     supabase
       .from("bank_accounts")
@@ -79,6 +85,12 @@ export async function getFinanceData(): Promise<FinanceData> {
       .order("date", { ascending: false })
       .order("created_at", { ascending: false })
       .limit(2000),
+    supabase
+      .from("category_budgets")
+      .select(CATEGORY_BUDGET_COLUMNS)
+      .order("month", { ascending: false })
+      .order("created_at", { ascending: false })
+      .limit(500),
   ]);
 
   if (categoriesResult.error) {
@@ -114,6 +126,20 @@ export async function getFinanceData(): Promise<FinanceData> {
     return { status: "error", message: bankResult.error.message };
   }
 
+  let budgetsTableReady = true;
+  let budgets: CategoryBudget[] = [];
+  if (budgetsResult.error) {
+    if (isMissingTableOrColumn(budgetsResult.error.code)) {
+      budgetsTableReady = false;
+    } else {
+      return { status: "error", message: budgetsResult.error.message };
+    }
+  } else {
+    budgets = (budgetsResult.data ?? []).map((row) =>
+      normalizeCategoryBudget(row as Record<string, unknown>)
+    );
+  }
+
   return {
     status: "ok",
     primaryBank: bankResult.data
@@ -129,5 +155,7 @@ export async function getFinanceData(): Promise<FinanceData> {
     walletEntries: (entriesResult.data ?? []).map((row) =>
       normalizeWalletEntry(row as Record<string, unknown>)
     ),
+    budgets,
+    budgetsTableReady,
   };
 }

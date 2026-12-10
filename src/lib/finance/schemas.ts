@@ -10,6 +10,7 @@ import {
 } from "./types";
 
 const isoDateRegex = /^\d{4}-\d{2}-\d{2}$/;
+const monthRegex = /^\d{4}-(0[1-9]|1[0-2])$/;
 const hexColorRegex = /^#[0-9a-fA-F]{6}$/;
 
 export const bankAccountInputSchema = z.object({
@@ -219,3 +220,32 @@ export const walletEntryInputSchema = z
   });
 
 export type WalletEntryInput = z.input<typeof walletEntryInputSchema>;
+
+export const categoryBudgetInputSchema = z.object({
+  categoryId: z.uuid("Pick an expense category."),
+  month: z.string().regex(monthRegex, "Pick a valid month (YYYY-MM)."),
+  amount: z
+    .number({ error: "Enter a valid monthly budget amount." })
+    .positive("Monthly budget must be greater than ₹0.")
+    .max(10_000_000, "Amount is too large.")
+    .transform((value) => Math.round(value * 100) / 100),
+  alertThresholdPct: z
+    .number({ error: "Enter a valid threshold percentage." })
+    .int("Threshold must be a whole number.")
+    .min(50, "Alert threshold must be at least 50%.")
+    .max(100, "Alert threshold cannot exceed 100%.")
+    .default(80),
+});
+
+export type CategoryBudgetInput = z.input<typeof categoryBudgetInputSchema>;
+
+export const copyMonthBudgetsSchema = z
+  .object({
+    sourceMonth: z.string().regex(monthRegex, "Invalid source month."),
+    targetMonth: z.string().regex(monthRegex, "Invalid target month."),
+  })
+  .refine((data) => data.sourceMonth !== data.targetMonth, {
+    message: "Source and target months must be different.",
+  });
+
+export type CopyMonthBudgetsInput = z.input<typeof copyMonthBudgetsSchema>;

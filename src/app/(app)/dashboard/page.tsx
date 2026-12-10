@@ -11,6 +11,7 @@ import {
   Sparkles,
   Wallet as WalletIcon,
 } from "lucide-react";
+import { BudgetAlertsBanner } from "@/components/budgets/budget-alerts-banner";
 import { MigrationNotice } from "@/components/finance/migration-notice";
 import { Badge } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button";
@@ -21,6 +22,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import { computeMonthlyBudgetSummary } from "@/lib/finance/budget-engine";
 import {
   generateBankInsights,
   generateWalletInsights,
@@ -103,6 +105,16 @@ async function DashboardOverview() {
     summary,
     primaryBank
   );
+
+  const budgetSummary = result.budgetsTableReady
+    ? computeMonthlyBudgetSummary({
+        budgets: result.budgets,
+        categories: result.categories,
+        transactions: result.transactions,
+        month: today.slice(0, 7),
+        today,
+      })
+    : null;
 
   const monthTotalSpend = summary.monthConsolidatedExpenses;
   const walletSharePct =
@@ -221,6 +233,10 @@ async function DashboardOverview() {
           </CardContent>
         </Card>
       </div>
+
+      {budgetSummary && budgetSummary.alerts.length > 0 ? (
+        <BudgetAlertsBanner alerts={budgetSummary.alerts} showManageLink />
+      ) : null}
 
       <div className="grid gap-6 lg:grid-cols-12">
         <Card className="border-slate-200/80 bg-white lg:col-span-7">
