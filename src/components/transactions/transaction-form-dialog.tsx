@@ -2,7 +2,16 @@
 
 import { useMemo, useState, type FormEvent } from "react";
 import Link from "next/link";
-import { Building2, Repeat, Sparkles, Wallet as WalletIcon } from "lucide-react";
+import {
+  Building2,
+  Loader2,
+  Repeat,
+  Sparkles,
+  Undo2,
+  Wallet as WalletIcon,
+} from "lucide-react";
+import { toast } from "sonner";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -15,6 +24,10 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import {
+  suggestCategoryLocally,
+  type CategorySuggestion,
+} from "@/lib/finance/category-classifier";
 import {
   transactionInputSchema,
   type TransactionInput,
@@ -99,6 +112,14 @@ export function TransactionFormDialog({
     initial?.recurrence ?? "monthly"
   );
   const [errors, setErrors] = useState<FieldErrors>({});
+  const [aiLoading, setAiLoading] = useState(false);
+  const [appliedAi, setAppliedAi] = useState<CategorySuggestion | null>(null);
+  const [undoSnapshot, setUndoSnapshot] = useState<{
+    categoryId: string;
+    spendingSource: SpendingSource;
+    walletId: string;
+    isRecurring: boolean;
+  } | null>(null);
 
   const effectiveCatType = type === "income" ? "income" : "expense";
   const categoriesForType = useMemo(
@@ -136,6 +157,84 @@ export function TransactionFormDialog({
     suggestion !== null &&
     (suggestion.source !== spendingSource ||
       (suggestion.source === "wallet" && suggestion.walletId !== walletId));
+
+  const localCatSuggestion = useMemo(() => {
+    const parsedAmt = amount.trim() === "" ? Number.NaN : Number(amount);
+    return suggestCategoryLocally({
+      note,
+      amount: parsedAmt,
+      type,
+      categories,
+      historicalTransactions,
+      activeWallets,
+    });
+  }, [note, amount, type, categories, historicalTransactions, activeWallets]);
+
+  async function handleAiAutoFill() {
+    const cleanNote = note.trim();
+    if (cleanNote.length < 2) return;
+
+    const parsedAmt = amount.trim() === "" ? undefined : Number(amount);
+    setAiLoading(true);
+    try {
+      const res = await fetch("/api/ai/categorize", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          note: cleanNote,
+          amount:
+            parsedAmt && Number.isFinite(parsedAmt) && parsedAmt > 0
+              ? parsedAmt
+              : undefined,
+          type,
+          paymentMethod,
+        }),
+      });
+      const json = (await res.json()) as {
+        suggestion?: CategorySuggestion | null;
+        message?: string;
+        error?: string;
+      };
+      if (!res.ok) {
+        toast.error(json.error ?? "Could not auto-categorise right now.");
+        return;
+      }
+      if (!json.suggestion) {
+        toast.info(
+          json.message ?? "No confident category suggestion for this note yet."
+        );
+        return;
+      }
+
+      const next = json.suggestion;
+      setUndoSnapshot({ categoryId, spendingSource, walletId, isRecurring });
+      setCategoryId(next.categoryId);
+      if (type !== "income" && next.spendingSource) {
+        setSpendingSource(next.spendingSource);
+        if (next.spendingSource === "wallet" && next.walletId) {
+          setWalletId(next.walletId);
+        }
+      }
+      if (type === "expense") {
+        setIsRecurring(next.isRecurring);
+      }
+      setAppliedAi(next);
+    } catch {
+      toast.error("Network error while calling AI categoriser.");
+    } finally {
+      setAiLoading(false);
+    }
+  }
+
+  function handleUndoAi() {
+    if (!undoSnapshot) return;
+    setCategoryId(undoSnapshot.categoryId);
+    setSpendingSource(undoSnapshot.spendingSource);
+    setWalletId(undoSnapshot.walletId);
+    setIsRecurring(undoSnapshot.isRecurring);
+    setAppliedAi(null);
+    setUndoSnapshot(null);
+  }
 
   function handleTypeChange(next: TransactionType) {
     setType(next);
@@ -431,20 +530,100 @@ export function TransactionFormDialog({
           </div>
 
           <div className="space-y-1.5">
-            <Label htmlFor="tx-note">
-              Note <span className="font-normal text-slate-400">(optional)</span>
-            </Label>
+            <div className="flex items-center justify-between gap-2">
+              <Label htmlFor="tx-note">
+                Note{" "}
+                <span className="font-normal text-slate-400">(optional)</span>
+              </Label>
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                disabled={aiLoading || note.trim().length < 2}
+                onClick={() => void handleAiAutoFill()}
+                className="gap-1 border-emerald-200 bg-emerald-50/70 text-emerald-700 hover:bg-emerald-100 disabled:opacity-50"
+              >
+                {aiLoading ? (
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                ) : (
+                  <Sparkles className="h-3 w-3" />
+                )}
+                {aiLoading ? "Classifying..." : "AI Auto-Fill"}
+              </Button>
+            </div>
             <Textarea
               id="tx-note"
               rows={2}
               maxLength={200}
               placeholder="e.g. Snacks, Mess bill, Spotify subscription, Amazon refund"
               value={note}
-              onChange={(e) => setNote(e.target.value)}
+              onChange={(e) => {
+                setNote(e.target.value);
+                if (appliedAi) setAppliedAi(null);
+              }}
               aria-invalid={Boolean(errors.note)}
             />
             {errors.note ? (
               <p className="text-xs text-red-600">{errors.note}</p>
+            ) : null}
+
+            {appliedAi ? (
+              <div className="flex items-start justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50/60 px-2.5 py-2 text-xs">
+                <div className="space-y-1">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <Badge
+                      variant="outline"
+                      className="border-emerald-300 bg-white text-[10px] font-semibold text-emerald-700"
+                    >
+                      {appliedAi.engine === "gemini"
+                        ? "Gemini AI"
+                        : appliedAi.engine === "history"
+                          ? "History"
+                          : "Smart Rules"}
+                    </Badge>
+                    <Badge
+                      variant="outline"
+                      className="text-[10px] capitalize text-slate-600"
+                    >
+                      {appliedAi.confidence} confidence
+                    </Badge>
+                    <span className="font-semibold text-slate-800">
+                      {appliedAi.categoryName}
+                    </span>
+                  </div>
+                  <p className="text-slate-600">{appliedAi.reason}</p>
+                </div>
+                {undoSnapshot ? (
+                  <button
+                    type="button"
+                    onClick={handleUndoAi}
+                    className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 font-medium text-slate-600 hover:bg-slate-50"
+                  >
+                    <Undo2 className="h-3 w-3" />
+                    Undo
+                  </button>
+                ) : null}
+              </div>
+            ) : localCatSuggestion &&
+              localCatSuggestion.categoryId !== categoryId ? (
+              <div className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs">
+                <span className="flex items-center gap-1.5 text-slate-600">
+                  <Sparkles className="h-3 w-3 shrink-0 text-emerald-600" />
+                  <span>
+                    Looks like{" "}
+                    <strong className="text-slate-800">
+                      {localCatSuggestion.categoryName}
+                    </strong>
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setCategoryId(localCatSuggestion.categoryId)}
+                  className="shrink-0 cursor-pointer rounded-md bg-emerald-600 px-2 py-0.5 font-semibold text-white hover:bg-emerald-700"
+                >
+                  Use {localCatSuggestion.categoryName}
+                </button>
+              </div>
             ) : null}
           </div>
 

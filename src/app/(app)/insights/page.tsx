@@ -2,6 +2,7 @@ import { Suspense } from "react";
 import type { Metadata } from "next";
 import { MigrationNotice } from "@/components/finance/migration-notice";
 import { SourceInsightsPanel } from "@/components/insights/source-insights-panel";
+import { isGeminiConfigured } from "@/lib/ai/gemini";
 import {
   generateBankInsights,
   generateConsolidatedInsights,
@@ -67,6 +68,7 @@ async function InsightsData() {
       bankInsights={bankInsights}
       consolidatedInsights={consolidatedInsights}
       activeWallets={activeWallets}
+      geminiConfigured={isGeminiConfigured()}
     />
   );
 }
