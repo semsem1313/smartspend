@@ -380,6 +380,104 @@ export function TransactionFormDialog({
             ) : null}
           </div>
 
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <Label htmlFor="tx-note">
+                Note{" "}
+                <span className="font-normal text-slate-400">(optional)</span>
+              </Label>
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                disabled={aiLoading || note.trim().length < 2}
+                onClick={() => void handleAiAutoFill()}
+                className="gap-1 border-emerald-200 bg-emerald-50/70 text-emerald-700 hover:bg-emerald-100 disabled:opacity-50"
+              >
+                {aiLoading ? (
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                ) : (
+                  <Sparkles className="h-3 w-3" />
+                )}
+                {aiLoading ? "Classifying..." : "AI Auto-Fill"}
+              </Button>
+            </div>
+            <Textarea
+              id="tx-note"
+              rows={2}
+              maxLength={200}
+              placeholder="e.g. Snacks, Mess bill, Spotify subscription, Amazon refund"
+              value={note}
+              onChange={(e) => {
+                setNote(e.target.value);
+                if (appliedAi) setAppliedAi(null);
+              }}
+              aria-invalid={Boolean(errors.note)}
+            />
+            {errors.note ? (
+              <p className="text-xs text-red-600">{errors.note}</p>
+            ) : null}
+
+            {appliedAi ? (
+              <div className="flex items-start justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50/60 px-2.5 py-2 text-xs">
+                <div className="space-y-1">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <Badge
+                      variant="outline"
+                      className="border-emerald-300 bg-white text-[10px] font-semibold text-emerald-700"
+                    >
+                      {appliedAi.engine === "gemini"
+                        ? "Gemini AI"
+                        : appliedAi.engine === "history"
+                          ? "History"
+                          : "Smart Rules"}
+                    </Badge>
+                    <Badge
+                      variant="outline"
+                      className="text-[10px] capitalize text-slate-600"
+                    >
+                      {appliedAi.confidence} confidence
+                    </Badge>
+                    <span className="font-semibold text-slate-800">
+                      {appliedAi.categoryName}
+                    </span>
+                  </div>
+                  <p className="text-slate-600">{appliedAi.reason}</p>
+                </div>
+                {undoSnapshot ? (
+                  <button
+                    type="button"
+                    onClick={handleUndoAi}
+                    className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 font-medium text-slate-600 hover:bg-slate-50"
+                  >
+                    <Undo2 className="h-3 w-3" />
+                    Undo
+                  </button>
+                ) : null}
+              </div>
+            ) : localCatSuggestion &&
+              localCatSuggestion.categoryId !== categoryId ? (
+              <div className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs">
+                <span className="flex items-center gap-1.5 text-slate-600">
+                  <Sparkles className="h-3 w-3 shrink-0 text-emerald-600" />
+                  <span>
+                    Looks like{" "}
+                    <strong className="text-slate-800">
+                      {localCatSuggestion.categoryName}
+                    </strong>
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setCategoryId(localCatSuggestion.categoryId)}
+                  className="shrink-0 cursor-pointer rounded-md bg-emerald-600 px-2 py-0.5 font-semibold text-white hover:bg-emerald-700"
+                >
+                  Use {localCatSuggestion.categoryName}
+                </button>
+              </div>
+            ) : null}
+          </div>
+
           <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50/70 p-3">
             <Label className="text-xs font-semibold uppercase tracking-wider text-slate-500">
               Spending Source
@@ -527,104 +625,6 @@ export function TransactionFormDialog({
                 </button>
               ))}
             </div>
-          </div>
-
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between gap-2">
-              <Label htmlFor="tx-note">
-                Note{" "}
-                <span className="font-normal text-slate-400">(optional)</span>
-              </Label>
-              <Button
-                type="button"
-                variant="outline"
-                size="xs"
-                disabled={aiLoading || note.trim().length < 2}
-                onClick={() => void handleAiAutoFill()}
-                className="gap-1 border-emerald-200 bg-emerald-50/70 text-emerald-700 hover:bg-emerald-100 disabled:opacity-50"
-              >
-                {aiLoading ? (
-                  <Loader2 className="h-3 w-3 animate-spin" />
-                ) : (
-                  <Sparkles className="h-3 w-3" />
-                )}
-                {aiLoading ? "Classifying..." : "AI Auto-Fill"}
-              </Button>
-            </div>
-            <Textarea
-              id="tx-note"
-              rows={2}
-              maxLength={200}
-              placeholder="e.g. Snacks, Mess bill, Spotify subscription, Amazon refund"
-              value={note}
-              onChange={(e) => {
-                setNote(e.target.value);
-                if (appliedAi) setAppliedAi(null);
-              }}
-              aria-invalid={Boolean(errors.note)}
-            />
-            {errors.note ? (
-              <p className="text-xs text-red-600">{errors.note}</p>
-            ) : null}
-
-            {appliedAi ? (
-              <div className="flex items-start justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50/60 px-2.5 py-2 text-xs">
-                <div className="space-y-1">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <Badge
-                      variant="outline"
-                      className="border-emerald-300 bg-white text-[10px] font-semibold text-emerald-700"
-                    >
-                      {appliedAi.engine === "gemini"
-                        ? "Gemini AI"
-                        : appliedAi.engine === "history"
-                          ? "History"
-                          : "Smart Rules"}
-                    </Badge>
-                    <Badge
-                      variant="outline"
-                      className="text-[10px] capitalize text-slate-600"
-                    >
-                      {appliedAi.confidence} confidence
-                    </Badge>
-                    <span className="font-semibold text-slate-800">
-                      {appliedAi.categoryName}
-                    </span>
-                  </div>
-                  <p className="text-slate-600">{appliedAi.reason}</p>
-                </div>
-                {undoSnapshot ? (
-                  <button
-                    type="button"
-                    onClick={handleUndoAi}
-                    className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 font-medium text-slate-600 hover:bg-slate-50"
-                  >
-                    <Undo2 className="h-3 w-3" />
-                    Undo
-                  </button>
-                ) : null}
-              </div>
-            ) : localCatSuggestion &&
-              localCatSuggestion.categoryId !== categoryId ? (
-              <div className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs">
-                <span className="flex items-center gap-1.5 text-slate-600">
-                  <Sparkles className="h-3 w-3 shrink-0 text-emerald-600" />
-                  <span>
-                    Looks like{" "}
-                    <strong className="text-slate-800">
-                      {localCatSuggestion.categoryName}
-                    </strong>
-                  </span>
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setCategoryId(localCatSuggestion.categoryId)}
-                  className="shrink-0 cursor-pointer rounded-md bg-emerald-600 px-2 py-0.5 font-semibold text-white hover:bg-emerald-700"
-                >
-                  Use {localCatSuggestion.categoryName}
-                </button>
-              </div>
-            ) : null}
           </div>
 
           <div className="rounded-xl border border-slate-200 p-3">
